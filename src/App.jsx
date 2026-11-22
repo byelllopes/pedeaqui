@@ -1,0 +1,2398 @@
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import {
+  ShoppingBag,
+  UserCheck,
+  Flame,
+  LayoutDashboard,
+  Radio,
+  RefreshCw,
+  Plus,
+  Trash2,
+  CheckCircle,
+  Clock,
+  Bell,
+  AlertTriangle,
+  DollarSign,
+  Truck,
+  QrCode,
+  Utensils,
+  Store as StoreIcon,
+  RotateCcw,
+  ChefHat,
+  Check,
+  X
+} from 'lucide-react'
+import { supabase, supabaseUrl } from './lib/supabase'
+
+// Função utilitária para padronizar table_number em 2 dígitos limpos sem cerquilha (ex: '01', '02')
+const formatTableNumber = (num) => {
+  if (num === null || num === undefined) return '01'
+  const clean = String(num).replace(/[^0-9]/g, '').trim()
+  if (!clean) {
+    return String(num).replace('#', '').trim()
+  }
+  const parsed = parseInt(clean, 10)
+  return parsed.toString().padStart(2, '0')
+}
+
+// UUID real da loja no Supabase (Point da Praça)
+const STORE_UUID = '3ad108fe-8e70-49f1-b06a-a25dc21f2031'
+
+// Dados iniciais de fallback para garantir funcionamento imediato
+const INITIAL_STORE = {
+  id: STORE_UUID,
+  slug: 'point-da-praca',
+  name: 'Point da Praça Burger & Bar',
+  city: 'Itororó-BA',
+  category: 'Hamburgueria & Petiscos',
+  address: 'Praça Coronel João Borges - Centro',
+  delivery_time: '25-35 min',
+  base_delivery_fee: 5.0,
+  pix_key: '73999999999',
+  is_open: true,
+}
+
+const INITIAL_PRODUCTS = [
+  {
+    id: 'prod-1',
+    name: 'X-Burguer Artesanal',
+    description: 'Pão brioche, hambúrguer bovino 160g, queijo cheddar derretido, bacon crocante e maionese defumada da casa.',
+    price: 28.9,
+    category: 'Hambúrgueres',
+    station: 'COZINHA',
+    has_meat_point: true,
+    available: true,
+    ingredients: ['Pão Brioche', 'Hambúrguer 160g', 'Queijo Cheddar', 'Bacon Crocante', 'Maionese Especial'],
+  },
+  {
+    id: 'prod-2',
+    name: 'Duplo Bacon & Cheddar Monster',
+    description: 'Pão australiano tostado, 2 hambúrgueres de 140g, cheddar em dobro, cebola caramelizada e fatias generosas de bacon.',
+    price: 36.5,
+    category: 'Hambúrgueres',
+    station: 'COZINHA',
+    has_meat_point: true,
+    available: true,
+    ingredients: ['Pão Australiano', '2x Hambúrguer 140g', 'Duplo Cheddar', 'Cebola Caramelizada', 'Bacon'],
+  },
+  {
+    id: 'prod-3',
+    name: 'Smash Burger Clássico',
+    description: 'Dois smash burgers de 80g com crostinha perfeita, queijo prato, picles artesanal e molho especial.',
+    price: 22.0,
+    category: 'Hambúrgueres',
+    station: 'COZINHA',
+    has_meat_point: false,
+    available: true,
+    ingredients: ['Pão Tradicional', 'Smash 80g', 'Queijo Prato', 'Picles'],
+  },
+  {
+    id: 'prod-4',
+    name: 'Batata Rústica com Alecrim & Páprica',
+    description: 'Porção crocante temperada com alecrim fresco, flor de sal e páprica defumada. Acompanha molho de alho.',
+    price: 22.0,
+    category: 'Porções',
+    station: 'COZINHA',
+    has_meat_point: false,
+    available: true,
+    ingredients: ['Batata Rústica', 'Alecrim', 'Páprica', 'Molho de Alho'],
+  },
+  {
+    id: 'prod-5',
+    name: 'Chopp Artesanal Pilsen 500ml',
+    description: 'Gelado e encorpado com colarinho cremoso, tirado na hora.',
+    price: 14.0,
+    category: 'Bebidas',
+    station: 'BAR',
+    has_meat_point: false,
+    available: true,
+    ingredients: ['Chopp'],
+  },
+  {
+    id: 'prod-6',
+    name: 'Suco Natural de Laranja 400ml',
+    description: 'Feito com a fruta fresca na hora.',
+    price: 9.0,
+    category: 'Bebidas',
+    station: 'BAR',
+    has_meat_point: false,
+    available: true,
+    ingredients: ['Laranja Natural'],
+  },
+  {
+    id: 'prod-7',
+    name: 'Coca-Cola Zero / Normal 350ml',
+    description: 'Lata 350ml bem gelada.',
+    price: 6.0,
+    category: 'Bebidas',
+    station: 'BAR',
+    has_meat_point: false,
+    available: true,
+    ingredients: [],
+  },
+]
+
+const INITIAL_TABLES = [
+  { id: 'tab-1', table_number: '01', status: 'LIVRE', opened_by: '', verified: false, guests: [], waiter_call: false, call_reason: '' },
+  { id: 'tab-2', table_number: '02', status: 'OCUPADA', opened_by: 'Lucas Silva', verified: true, guests: ['Lucas', 'Mariana'], waiter_call: true, call_reason: 'Pedir mais gelo e conta' },
+  { id: 'tab-3', table_number: '03', status: 'AGUARDANDO_CONFIRMACAO', opened_by: 'Rafael Rocha', verified: false, guests: ['Rafael'], waiter_call: false, call_reason: '' },
+  { id: 'tab-4', table_number: '04', status: 'LIVRE', opened_by: '', verified: false, guests: [], waiter_call: false, call_reason: '' },
+  { id: 'tab-5', table_number: '05', status: 'OCUPADA', opened_by: 'Camila Santos', verified: true, guests: ['Camila'], waiter_call: false, call_reason: '' },
+]
+
+const INITIAL_TABLE_ITEMS = [
+  {
+    id: 'item-1',
+    table_number: '02',
+    product_name: 'X-Burguer Artesanal',
+    qty: 1,
+    unit_price: 28.9,
+    guest_name: 'Lucas',
+    station: 'COZINHA',
+    meat_point: 'Ao Ponto',
+    notes: 'Sem cebola',
+    status: 'PREPARANDO',
+    paid: false,
+    created_by: 'CLIENTE',
+    created_at: new Date(Date.now() - 15 * 60000).toISOString(),
+  },
+  {
+    id: 'item-2',
+    table_number: '02',
+    product_name: 'Chopp Artesanal Pilsen 500ml',
+    qty: 2,
+    unit_price: 14.0,
+    guest_name: 'Mariana',
+    station: 'BAR',
+    meat_point: '',
+    notes: 'Copos bem gelados',
+    status: 'PRONTO',
+    paid: false,
+    created_by: 'CLIENTE',
+    created_at: new Date(Date.now() - 12 * 60000).toISOString(),
+  },
+  {
+    id: 'item-3',
+    table_number: '05',
+    product_name: 'Duplo Bacon & Cheddar Monster',
+    qty: 1,
+    unit_price: 36.5,
+    guest_name: 'Camila',
+    station: 'COZINHA',
+    meat_point: 'Bem Passado',
+    notes: '',
+    status: 'PENDENTE',
+    paid: false,
+    created_by: 'GARCOM',
+    created_at: new Date(Date.now() - 5 * 60000).toISOString(),
+  },
+]
+
+const INITIAL_DELIVERIES = [
+  {
+    id: 'del-1',
+    customer_name: 'João Pedro',
+    phone: '(73) 98877-1234',
+    mode: 'ENTREGA',
+    neighborhood: 'Centro',
+    address: 'Rua Castro Alves, 120',
+    reference_point: 'Próximo à Igreja Matriz',
+    items_summary: '1x X-Burguer Artesanal (Ao ponto), 1x Coca-Cola',
+    subtotal: 34.9,
+    delivery_fee: 5.0,
+    total: 39.9,
+    payment_method: 'PIX_APP',
+    paid: true,
+    status: 'EM_PREPARO',
+    motoboy_name: '',
+    created_at: new Date(Date.now() - 10 * 60000).toISOString(),
+  },
+]
+
+export default function App() {
+  // 4 Visões Principais do App
+  const [activeView, setActiveView] = useState('cliente') // 'cliente' | 'garcom' | 'kds' | 'gestao'
+
+  // Sub-modo na Visão Cliente: Delivery vs Mesa QR
+  const [clientSubMode, setClientSubMode] = useState('delivery') // 'delivery' | 'mesa'
+
+  // Estados com sincronização das 7 tabelas
+  const [store, setStore] = useState(INITIAL_STORE)
+  const [products, setProducts] = useState(INITIAL_PRODUCTS)
+  const [missingIngredients, setMissingIngredients] = useState(['Bacon Crocante'])
+  const [tables, setTables] = useState(INITIAL_TABLES)
+  const [tableOrderItems, setTableOrderItems] = useState(INITIAL_TABLE_ITEMS)
+  const [deliveries, setDeliveries] = useState(INITIAL_DELIVERIES)
+  const [historyLogs, setHistoryLogs] = useState([])
+
+  const [realtimeStatus, setRealtimeStatus] = useState('CONNECTING')
+  const [loading, setLoading] = useState(false)
+  const [toast, setToast] = useState(null)
+
+  // Estados locais para formulários de interação
+  const [cart, setCart] = useState([])
+  const [selectedProductForModal, setSelectedProductForModal] = useState(null)
+  const [selectedMeatPoint, setSelectedMeatPoint] = useState('Ao Ponto')
+  const [orderNotes, setOrderNotes] = useState('')
+  const [orderQty, setOrderQty] = useState(1)
+
+  // Cliente Delivery Form
+  const [deliveryForm, setDeliveryForm] = useState({
+    name: '',
+    phone: '',
+    mode: 'ENTREGA',
+    neighborhood: 'Centro',
+    address: '',
+    reference_point: '',
+    payment_method: 'PIX_APP',
+    change_for: '',
+  })
+
+  // Cliente Mesa QR Form (Padronizado sempre com 2 dígitos: '01')
+  const [clientSelectedTable, setClientSelectedTable] = useState('01')
+  const [clientGuestName, setClientGuestName] = useState('Você')
+
+  // Garçom Form (Padronizado sempre com 2 dígitos: '01')
+  const [waiterOrderForm, setWaiterOrderForm] = useState({
+    table_number: '01',
+    product_id: '',
+    qty: 1,
+    guest_name: 'Cliente',
+    meat_point: 'Ao Ponto',
+    notes: '',
+  })
+
+  // KDS Station Filter
+  const [kdsStation, setKdsStation] = useState('TODOS')
+
+  // Gestão / Adicionar Ingrediente em Falta
+  const [newMissingInput, setNewMissingInput] = useState('')
+
+  // Toast temporário de notificação (suporte a sucesso e erro visual)
+  const notify = (msg, isError = false) => {
+    setToast({ msg, isError })
+    setTimeout(() => setToast(null), 4500)
+  }
+
+  // ==========================================================================
+  // CARREGAR DADOS DO SUPABASE (CENTRALIZADO)
+  // ==========================================================================
+  const fetchAllData = useCallback(async (showLoading = false) => {
+    if (showLoading) setLoading(true)
+    try {
+      const [
+        storesRes,
+        productsRes,
+        missingRes,
+        tablesRes,
+        orderItemsRes,
+        deliveriesRes,
+        historyRes,
+      ] = await Promise.allSettled([
+        supabase.from('stores').select('*').limit(1),
+        supabase.from('products').select('*'),
+        supabase.from('missing_ingredients').select('*'),
+        supabase.from('tables').select('*').order('table_number'),
+        supabase.from('table_order_items').select('*').order('created_at', { ascending: false }),
+        supabase.from('deliveries').select('*').order('created_at', { ascending: false }),
+        supabase.from('history_logs').select('*').order('created_at', { ascending: false }),
+      ])
+
+      if (storesRes.status === 'fulfilled' && storesRes.value.data?.length > 0) {
+        setStore(storesRes.value.data[0])
+      }
+      if (productsRes.status === 'fulfilled' && productsRes.value.data?.length > 0) {
+        setProducts(productsRes.value.data)
+      }
+      if (missingRes.status === 'fulfilled' && missingRes.value.data) {
+        setMissingIngredients(missingRes.value.data.map((m) => m.ingredient_name))
+      }
+      if (tablesRes.status === 'fulfilled' && tablesRes.value.data?.length > 0) {
+        setTables(
+          tablesRes.value.data.map((t) => ({
+            ...t,
+            table_number: formatTableNumber(t.table_number),
+          }))
+        )
+      }
+      if (orderItemsRes.status === 'fulfilled' && orderItemsRes.value.data) {
+        setTableOrderItems(
+          orderItemsRes.value.data.map((i) => ({
+            ...i,
+            table_number: formatTableNumber(i.table_number),
+            station: (i.station || 'COZINHA').toUpperCase(),
+          }))
+        )
+      }
+      if (deliveriesRes.status === 'fulfilled' && deliveriesRes.value.data) {
+        setDeliveries(deliveriesRes.value.data)
+      }
+      if (historyRes.status === 'fulfilled' && historyRes.value.data) {
+        setHistoryLogs(
+          historyRes.value.data.map((h) => ({
+            ...h,
+            table_number: h.table_number ? formatTableNumber(h.table_number) : '',
+          }))
+        )
+      }
+    } catch (err) {
+      console.warn('Conexão Supabase usará fallback se tabelas estiverem restritas:', err)
+    } finally {
+      if (showLoading) setLoading(false)
+    }
+  }, [])
+
+  // ==========================================================================
+  // CONFIGURAÇÃO DO REALTIME (POSTGRES_CHANGES) & FALLBACK REDUNDANTE
+  // ==========================================================================
+  useEffect(() => {
+    let isMounted = true
+
+    // Carregamento inicial ao montar o componente
+    const initLoad = async () => {
+      await fetchAllData(false)
+    }
+    initLoad()
+
+    // 1. Canal Realtime escutando postgres_changes com event: '*' e schema: 'public'
+    const channel = supabase.channel('pedeaqui-realtime')
+
+    channel.on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+      },
+      (payload) => {
+        console.log('[Supabase Realtime] Mudança detectada no schema public:', payload)
+        if (isMounted) {
+          fetchAllData(false)
+        }
+      }
+    )
+
+    channel.subscribe((status, err) => {
+      if (isMounted) {
+        setRealtimeStatus(status)
+      }
+      if (err) {
+        console.error('Erro na subscrição Realtime:', err)
+      }
+    })
+
+    // 2. Fallback de redundância: setInterval a cada 2500ms chamando fetchAllData() silenciosamente
+    const interval = setInterval(() => {
+      if (isMounted) {
+        fetchAllData(false)
+      }
+    }, 2500)
+
+    return () => {
+      isMounted = false
+      clearInterval(interval)
+      supabase.removeChannel(channel)
+    }
+  }, [fetchAllData])
+
+  // ==========================================================================
+  // AÇÕES E MUTAÇÕES CONECTADAS AO SUPABASE
+  // ==========================================================================
+
+  // Adicionar ao Carrinho (Delivery)
+  const handleAddToCart = () => {
+    if (!selectedProductForModal) return
+    const cartItem = {
+      id: `${Date.now()}-${Math.random()}`,
+      product: selectedProductForModal,
+      qty: orderQty,
+      meat_point: selectedProductForModal.has_meat_point ? selectedMeatPoint : '',
+      notes: orderNotes,
+      subtotal: selectedProductForModal.price * orderQty,
+    }
+    setCart((prev) => [...prev, cartItem])
+    setSelectedProductForModal(null)
+    setOrderNotes('')
+    setOrderQty(1)
+    notify(`Adicionado ao carrinho: ${selectedProductForModal.name}`)
+  }
+
+  // Finalizar Pedido de Delivery
+  const handleCheckoutDelivery = async (e) => {
+    e.preventDefault()
+    if (cart.length === 0) {
+      notify('Seu carrinho está vazio!', true)
+      return
+    }
+    if (!deliveryForm.name) {
+      notify('Preencha seu nome para o pedido!', true)
+      return
+    }
+
+    const subtotal = cart.reduce((sum, item) => sum + item.subtotal, 0)
+    const fee = deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0
+    const total = subtotal + fee
+    const summary = cart.map((i) => `${i.qty}x ${i.product.name}${i.meat_point ? ` (${i.meat_point})` : ''}`).join(', ')
+
+    // UUID real da loja cadastrada no Supabase
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+
+    const dbPayload = {
+      store_id: storeId,
+      customer_name: deliveryForm.name,
+      phone: deliveryForm.phone || '(73) 99999-0000',
+      mode: deliveryForm.mode,
+      neighborhood: deliveryForm.neighborhood,
+      address: deliveryForm.address || 'Balcão / Retirada',
+      reference_point: deliveryForm.reference_point || '',
+      items_summary: summary,
+      subtotal,
+      delivery_fee: fee,
+      total,
+      payment_method: deliveryForm.payment_method,
+      paid: deliveryForm.payment_method === 'PIX_APP',
+      change_for: deliveryForm.change_for || '',
+      status: 'EM_PREPARO',
+      motoboy_name: '',
+    }
+
+    // Otimista na interface com UUID local
+    const localId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `del-${Date.now()}`
+    const newDelivery = {
+      ...dbPayload,
+      id: localId,
+      created_at: new Date().toISOString(),
+    }
+
+    setDeliveries((prev) => [newDelivery, ...prev])
+    setCart([])
+    notify('🎉 Pedido de Delivery enviado com sucesso para a Cozinha!')
+
+    // Persistir no Supabase
+    try {
+      const { data, error } = await supabase.from('deliveries').insert([dbPayload]).select()
+      if (error) {
+        console.error('Erro ao salvar delivery no Supabase:', error)
+        notify(`Erro no Supabase ao salvar delivery: ${error.message}`, true)
+      } else if (data && data[0]) {
+        setDeliveries((prev) => prev.map((d) => (d.id === localId ? data[0] : d)))
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao salvar delivery no Supabase:', err)
+      notify(`Erro de conexão ao salvar delivery: ${err.message}`, true)
+    }
+  }
+
+  // Solicitar Abertura de Mesa (Cliente Mesa QR)
+  const handleRequestOpenTable = async (targetTable = clientSelectedTable) => {
+    const formattedTable = formatTableNumber(targetTable)
+    const guest = clientGuestName || 'Cliente'
+
+    // Atualização otimista local
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? {
+              ...t,
+              status: 'AGUARDANDO_CONFIRMACAO',
+              opened_by: guest,
+            }
+          : t
+      )
+    )
+
+    notify(`Mesa ${formattedTable}: Abertura solicitada! Aguardando aprovação do garçom.`)
+
+    // Atualizar no Supabase para AGUARDANDO_CONFIRMACAO
+    try {
+      const { error } = await supabase
+        .from('tables')
+        .update({
+          status: 'AGUARDANDO_CONFIRMACAO',
+          opened_by: guest,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (error) {
+        console.error('Erro ao solicitar abertura de mesa no Supabase:', error)
+        notify(`Erro no Supabase ao solicitar abertura: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao solicitar abertura de mesa:', err)
+      notify(`Erro de conexão ao solicitar abertura: ${err.message}`, true)
+    }
+  }
+
+  // Fazer Pedido de Mesa QR (Cliente ou Garçom)
+  // REGRA: Bloqueia qualquer envio se mesa não for 'OCUPADA' (se garçom lançar manual em mesa 'LIVRE', muda para 'OCUPADA')
+  const handleAddTableOrder = async (
+    product,
+    meatPoint,
+    notes,
+    qty = 1,
+    createdBy = 'CLIENTE',
+    targetTable = clientSelectedTable
+  ) => {
+    const formattedTable = formatTableNumber(targetTable)
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+
+    // Identificar status atual da mesa
+    const currentTableObj = tables.find(
+      (t) => formatTableNumber(t.table_number) === formattedTable
+    )
+    const currentStatus = currentTableObj?.status || 'LIVRE'
+
+    // REGRA 1: Bloquear qualquer envio se status da mesa selecionada não for 'OCUPADA' (para CLIENTE)
+    if (createdBy === 'CLIENTE' && currentStatus !== 'OCUPADA') {
+      if (currentStatus === 'AGUARDANDO_CONFIRMACAO') {
+        notify(
+          `A Mesa ${formattedTable} aguarda aprovação do garçom antes de receber pedidos!`,
+          true
+        )
+      } else {
+        notify(
+          `A Mesa ${formattedTable} está LIVRE. Solicite a abertura da mesa com o garçom primeiro!`,
+          true
+        )
+      }
+      return
+    }
+
+    // REGRA 1 (continuação): Se o garçom lançar manual em mesa 'LIVRE' (ou não ocupada),
+    // muda automaticamente para 'OCUPADA' no Supabase e na interface
+    let shouldUpdateTableToOcupada = false
+    if (createdBy === 'GARCOM' && currentStatus !== 'OCUPADA') {
+      shouldUpdateTableToOcupada = true
+    }
+
+    const guest = createdBy === 'CLIENTE' ? (clientGuestName || 'Cliente') : 'Garçom'
+
+    const dbPayload = {
+      store_id: storeId,
+      table_number: formattedTable,
+      product_id: product?.id && product.id.length === 36 ? product.id : null,
+      product_name: product.name,
+      qty,
+      unit_price: product.price,
+      guest_name: guest,
+      station: (product.station || 'COZINHA').toUpperCase(),
+      meat_point: product.has_meat_point ? (meatPoint || '') : '',
+      notes: notes || '',
+      status: 'PENDENTE',
+      paid: false,
+      created_by: createdBy,
+    }
+
+    const localId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `item-${Date.now()}`
+    const newItem = {
+      ...dbPayload,
+      id: localId,
+      created_at: new Date().toISOString(),
+    }
+
+    // Atualização otimista local de itens
+    setTableOrderItems((prev) => [newItem, ...prev])
+
+    // Se garçom lançou em mesa não ocupada, atualiza otimista da mesa para OCUPADA
+    if (shouldUpdateTableToOcupada) {
+      setTables((prev) =>
+        prev.map((t) =>
+          formatTableNumber(t.table_number) === formattedTable
+            ? {
+                ...t,
+                status: 'OCUPADA',
+                opened_by: t.opened_by || 'Garçom',
+                verified: true,
+              }
+            : t
+        )
+      )
+    }
+
+    notify(
+      shouldUpdateTableToOcupada
+        ? `Mesa ${formattedTable} aberta como OCUPADA e pedido de ${product.name} enviado!`
+        : `Pedido de ${product.name} enviado para a Mesa ${formattedTable}!`
+    )
+
+    try {
+      // 1. Inserir item no Supabase
+      const { data, error: insertErr } = await supabase.from('table_order_items').insert([dbPayload]).select()
+      if (insertErr) {
+        console.error('Erro ao salvar item de mesa no Supabase:', insertErr)
+        notify(`Erro no Supabase ao salvar item: ${insertErr.message}`, true)
+      } else if (data && data[0]) {
+        setTableOrderItems((prev) => prev.map((item) => (item.id === localId ? data[0] : item)))
+      }
+
+      // 2. Se o garçom lançou em mesa LIVRE/não ocupada, atualiza status para 'OCUPADA' no Supabase
+      if (shouldUpdateTableToOcupada || !currentTableObj?.opened_by) {
+        const { error: tableErr } = await supabase
+          .from('tables')
+          .update({
+            status: 'OCUPADA',
+            opened_by: currentTableObj?.opened_by || 'Garçom',
+            verified: true,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('table_number', formattedTable)
+
+        if (tableErr) {
+          console.error('Erro ao atualizar status da mesa para OCUPADA no Supabase:', tableErr)
+          notify(`Erro no Supabase ao abrir mesa: ${tableErr.message}`, true)
+        }
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao salvar pedido de mesa:', err)
+      notify(`Erro de conexão ao salvar pedido: ${err.message}`, true)
+    }
+  }
+
+  // Chamar Garçom (Mesa QR)
+  const handleCallWaiter = async (tableNum, reason = 'Atendimento no salão') => {
+    const formattedTable = formatTableNumber(tableNum)
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? { ...t, waiter_call: true, call_reason: reason }
+          : t
+      )
+    )
+    notify(`🛎️ Garçom chamado para a Mesa ${formattedTable}!`)
+
+    try {
+      const { error } = await supabase
+        .from('tables')
+        .update({
+          waiter_call: true,
+          call_reason: reason,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (error) {
+        console.error('Erro ao chamar garçom no Supabase:', error)
+        notify(`Erro no Supabase ao chamar garçom: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao chamar garçom:', err)
+      notify(`Erro de conexão ao chamar garçom: ${err.message}`, true)
+    }
+  }
+
+  // Atender Chamado do Garçom
+  const handleDismissWaiterCall = async (tableNum) => {
+    const formattedTable = formatTableNumber(tableNum)
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? { ...t, waiter_call: false, call_reason: '' }
+          : t
+      )
+    )
+    notify(`Chamado da Mesa ${formattedTable} atendido.`)
+
+    try {
+      const { error } = await supabase
+        .from('tables')
+        .update({
+          waiter_call: false,
+          call_reason: '',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (error) {
+        console.error('Erro ao atualizar chamado no Supabase:', error)
+        notify(`Erro no Supabase ao atender chamado: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao atender chamado:', err)
+      notify(`Erro de conexão ao atender chamado: ${err.message}`, true)
+    }
+  }
+
+  // Confirmar Abertura de Mesa (Garçom -> AGUARDANDO_CONFIRMACAO passa para OCUPADA)
+  const handleConfirmTable = async (tableNum) => {
+    const formattedTable = formatTableNumber(tableNum)
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? { ...t, status: 'OCUPADA', verified: true }
+          : t
+      )
+    )
+    notify(`Mesa ${formattedTable} confirmada e aberta!`)
+
+    try {
+      const { error } = await supabase
+        .from('tables')
+        .update({
+          status: 'OCUPADA',
+          verified: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (error) {
+        console.error('Erro ao confirmar mesa no Supabase:', error)
+        notify(`Erro no Supabase ao confirmar mesa: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao confirmar mesa:', err)
+      notify(`Erro de conexão ao confirmar mesa: ${err.message}`, true)
+    }
+  }
+
+  // Atualizar Status de Item da Comanda (KDS / Garçom)
+  const handleUpdateItemStatus = async (itemId, newStatus) => {
+    setTableOrderItems((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, status: newStatus } : item))
+    )
+    notify(`Item atualizado para: ${newStatus}`)
+
+    try {
+      const { error } = await supabase.from('table_order_items').update({ status: newStatus }).eq('id', itemId)
+      if (error) {
+        console.error('Erro ao atualizar status do item no Supabase:', error)
+        notify(`Erro no Supabase ao atualizar item: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao atualizar item:', err)
+      notify(`Erro de conexão ao atualizar item: ${err.message}`, true)
+    }
+  }
+
+  // Atualizar Status do Pedido de Delivery (KDS / Gestão)
+  const handleUpdateDeliveryStatus = async (deliveryId, newStatus) => {
+    setDeliveries((prev) =>
+      prev.map((d) => (d.id === deliveryId ? { ...d, status: newStatus } : d))
+    )
+    notify(`Delivery atualizado para: ${newStatus}`)
+
+    try {
+      const { error } = await supabase.from('deliveries').update({ status: newStatus }).eq('id', deliveryId)
+      if (error) {
+        console.error('Erro ao atualizar delivery no Supabase:', error)
+        notify(`Erro no Supabase ao atualizar delivery: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao atualizar delivery:', err)
+      notify(`Erro de conexão ao atualizar delivery: ${err.message}`, true)
+    }
+  }
+
+  // Adicionar Ingrediente em Falta (Gestão)
+  const handleAddMissingIngredient = async () => {
+    if (!newMissingInput.trim()) return
+    const ingName = newMissingInput.trim()
+    if (missingIngredients.includes(ingName)) {
+      notify('Esse ingrediente já está na lista de faltas!', true)
+      return
+    }
+
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+    setMissingIngredients((prev) => [...prev, ingName])
+    setNewMissingInput('')
+    notify(`⚠️ Ingrediente em falta cadastrado: ${ingName}`)
+
+    try {
+      const { error } = await supabase.from('missing_ingredients').insert([
+        { store_id: storeId, ingredient_name: ingName },
+      ])
+      if (error) {
+        console.error('Erro ao cadastrar ingrediente em falta no Supabase:', error)
+        notify(`Erro no Supabase ao cadastrar falta: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao cadastrar falta:', err)
+      notify(`Erro de conexão ao cadastrar falta: ${err.message}`, true)
+    }
+  }
+
+  // Remover Ingrediente em Falta (Gestão)
+  const handleRemoveMissingIngredient = async (ingName) => {
+    setMissingIngredients((prev) => prev.filter((i) => i !== ingName))
+    notify(`Ingrediente reestabelecido: ${ingName}`)
+
+    try {
+      const { error } = await supabase.from('missing_ingredients').delete().eq('ingredient_name', ingName)
+      if (error) {
+        console.error('Erro ao remover ingrediente em falta no Supabase:', error)
+        notify(`Erro no Supabase ao remover falta: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao remover falta:', err)
+      notify(`Erro de conexão ao remover falta: ${err.message}`, true)
+    }
+  }
+
+  // Fechar Conta da Mesa e Salvar Snapshot no Histórico (Gestão / Caixa)
+  // REGRA 2: Garante que os itens antigos daquela mesa em table_order_items sejam apagados (delete) antes de voltar status para 'LIVRE'
+  const handleCloseTableBill = async (tableNum) => {
+    const formattedTable = formatTableNumber(tableNum)
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+    const tableItems = tableOrderItems.filter(
+      (i) => formatTableNumber(i.table_number) === formattedTable && !i.paid
+    )
+    const totalAmount = tableItems.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
+
+    const dbPayload = {
+      store_id: storeId,
+      event_type: 'FECHAMENTO_MESA',
+      table_number: formattedTable,
+      summary: `Fechamento Mesa ${formattedTable} - Total R$ ${totalAmount.toFixed(2)} (${tableItems.length} itens)`,
+      operator: 'Caixa / Gestor',
+      can_reopen: true,
+      snapshot_items: tableItems,
+    }
+
+    const localLogId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `log-${Date.now()}`
+    const logEntry = {
+      ...dbPayload,
+      id: localLogId,
+      created_at: new Date().toISOString(),
+    }
+
+    setHistoryLogs((prev) => [logEntry, ...prev])
+    setTableOrderItems((prev) =>
+      prev.filter((i) => formatTableNumber(i.table_number) !== formattedTable)
+    )
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? {
+              ...t,
+              status: 'LIVRE',
+              opened_by: '',
+              verified: false,
+              guests: [],
+              waiter_call: false,
+              call_reason: '',
+            }
+          : t
+      )
+    )
+
+    notify(`✅ Mesa ${formattedTable} finalizada! Conta total: R$ ${totalAmount.toFixed(2)}`)
+
+    try {
+      // 1. Salvar histórico com snapshot dos itens para auditoria/reabertura
+      const { error: logErr } = await supabase.from('history_logs').insert([dbPayload])
+      if (logErr) {
+        console.error('Erro ao salvar histórico no Supabase:', logErr)
+        notify(`Erro no Supabase ao registrar histórico: ${logErr.message}`, true)
+      }
+
+      // 2. Apagar (delete) itens antigos daquela mesa na tabela table_order_items
+      const { error: deleteErr } = await supabase
+        .from('table_order_items')
+        .delete()
+        .eq('table_number', formattedTable)
+
+      if (deleteErr) {
+        console.error('Erro ao apagar itens da mesa no Supabase:', deleteErr)
+        notify(`Erro no Supabase ao apagar itens: ${deleteErr.message}`, true)
+      }
+
+      // 3. Voltar status da mesa para 'LIVRE' após deletar os itens
+      const { error: tableErr } = await supabase
+        .from('tables')
+        .update({
+          status: 'LIVRE',
+          opened_by: '',
+          verified: false,
+          waiter_call: false,
+          call_reason: '',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (tableErr) {
+        console.error('Erro ao liberar mesa no Supabase:', tableErr)
+        notify(`Erro no Supabase ao liberar mesa: ${tableErr.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao fechar mesa no Supabase:', err)
+      notify(`Erro de conexão ao fechar mesa: ${err.message}`, true)
+    }
+  }
+
+  // Recusar Trote / Cancelar Abertura de Mesa (Garçom / Caixa)
+  // REGRA 2: Apaga itens antigos (delete) antes de voltar status da mesa para 'LIVRE'
+  const handleRejectTableTrote = async (tableNum) => {
+    const formattedTable = formatTableNumber(tableNum)
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+    const tableItems = tableOrderItems.filter(
+      (i) => formatTableNumber(i.table_number) === formattedTable
+    )
+
+    const dbPayload = {
+      store_id: storeId,
+      event_type: 'RECUSA_TROTE',
+      table_number: formattedTable,
+      summary: `Recusa de trote / cancelamento da Mesa ${formattedTable}${
+        tableItems.length > 0 ? ` (${tableItems.length} itens descartados)` : ''
+      }`,
+      operator: 'Garçom / Caixa',
+      can_reopen: false,
+      snapshot_items: tableItems,
+    }
+
+    const localLogId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `log-${Date.now()}`
+    const logEntry = {
+      ...dbPayload,
+      id: localLogId,
+      created_at: new Date().toISOString(),
+    }
+
+    setHistoryLogs((prev) => [logEntry, ...prev])
+    setTableOrderItems((prev) =>
+      prev.filter((i) => formatTableNumber(i.table_number) !== formattedTable)
+    )
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable
+          ? {
+              ...t,
+              status: 'LIVRE',
+              opened_by: '',
+              verified: false,
+              guests: [],
+              waiter_call: false,
+              call_reason: '',
+            }
+          : t
+      )
+    )
+
+    notify(`🚫 Mesa ${formattedTable}: Trote recusado e mesa liberada!`)
+
+    try {
+      // 1. Salvar registro de trote no histórico para auditoria
+      const { error: logErr } = await supabase.from('history_logs').insert([dbPayload])
+      if (logErr) {
+        console.error('Erro ao salvar histórico de trote no Supabase:', logErr)
+      }
+
+      // 2. Apagar (delete) itens daquela mesa na tabela table_order_items
+      const { error: deleteErr } = await supabase
+        .from('table_order_items')
+        .delete()
+        .eq('table_number', formattedTable)
+
+      if (deleteErr) {
+        console.error('Erro ao apagar itens do trote no Supabase:', deleteErr)
+        notify(`Erro no Supabase ao apagar itens: ${deleteErr.message}`, true)
+      }
+
+      // 3. Voltar status da mesa para 'LIVRE' após deletar os itens
+      const { error: tableErr } = await supabase
+        .from('tables')
+        .update({
+          status: 'LIVRE',
+          opened_by: '',
+          verified: false,
+          waiter_call: false,
+          call_reason: '',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('table_number', formattedTable)
+
+      if (tableErr) {
+        console.error('Erro ao voltar mesa para LIVRE no Supabase:', tableErr)
+        notify(`Erro no Supabase ao liberar mesa: ${tableErr.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao recusar trote:', err)
+      notify(`Erro de conexão ao recusar trote: ${err.message}`, true)
+    }
+  }
+
+  // Reabrir Mesa a partir de Snapshot do Histórico
+  const handleReopenTableFromHistory = async (logItem) => {
+    if (!logItem.can_reopen || !logItem.snapshot_items) return
+    const formattedTable = formatTableNumber(logItem.table_number)
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+
+    setTableOrderItems((prev) => [...(logItem.snapshot_items || []), ...prev])
+    setTables((prev) =>
+      prev.map((t) =>
+        formatTableNumber(t.table_number) === formattedTable ? { ...t, status: 'OCUPADA' } : t
+      )
+    )
+    notify(`Mesa ${formattedTable} reaberta com snapshot de itens restaurados!`)
+
+    try {
+      const { error: tableErr } = await supabase
+        .from('tables')
+        .update({ status: 'OCUPADA', updated_at: new Date().toISOString() })
+        .eq('table_number', formattedTable)
+
+      if (tableErr) {
+        console.error('Erro ao reabrir mesa no Supabase:', tableErr)
+        notify(`Erro no Supabase ao reabrir mesa: ${tableErr.message}`, true)
+      }
+
+      if (logItem.snapshot_items && logItem.snapshot_items.length > 0) {
+        const itemsToRestore = logItem.snapshot_items.map((i) => ({
+          store_id: storeId,
+          table_number: formattedTable,
+          product_id: i.product_id && i.product_id.length === 36 ? i.product_id : null,
+          product_name: i.product_name,
+          qty: i.qty || 1,
+          unit_price: i.unit_price,
+          guest_name: i.guest_name || 'Cliente',
+          station: (i.station || 'COZINHA').toUpperCase(),
+          meat_point: i.meat_point || '',
+          notes: i.notes || '',
+          status: i.status || 'PENDENTE',
+          paid: false,
+          created_by: i.created_by || 'GARCOM',
+        }))
+
+        const { error: restoreErr } = await supabase.from('table_order_items').insert(itemsToRestore)
+        if (restoreErr) {
+          console.error('Erro ao restaurar itens da mesa no Supabase:', restoreErr)
+          notify(`Erro ao restaurar itens da mesa: ${restoreErr.message}`, true)
+        }
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao reabrir mesa:', err)
+      notify(`Erro de conexão ao reabrir mesa: ${err.message}`, true)
+    }
+  }
+
+  // Alternar Loja Aberta/Fechada (Gestão)
+  const handleToggleStoreOpen = async () => {
+    const nextStatus = !store.is_open
+    setStore((prev) => ({ ...prev, is_open: nextStatus }))
+    notify(`Loja agora está: ${nextStatus ? 'ABERTA' : 'FECHADA'}`)
+
+    try {
+      const { error } = await supabase.from('stores').update({ is_open: nextStatus }).eq('id', store.id)
+      if (error) {
+        console.error('Erro ao atualizar status da loja no Supabase:', error)
+        notify(`Erro no Supabase ao atualizar status da loja: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao atualizar status da loja:', err)
+      notify(`Erro de conexão ao atualizar loja: ${err.message}`, true)
+    }
+  }
+
+  // Total de chamados ativos de garçom
+  const activeWaiterCalls = useMemo(() => tables.filter((t) => t.waiter_call), [tables])
+
+  // Total de itens pendentes na cozinha KDS
+  const activeKdsCount = useMemo(
+    () => tableOrderItems.filter((i) => i.status === 'PENDENTE' || i.status === 'PREPARANDO').length,
+    [tableOrderItems]
+  )
+
+  // Mesa atualmente selecionada no modo Cliente
+  const selectedTableObj = useMemo(
+    () =>
+      tables.find(
+        (t) => formatTableNumber(t.table_number) === formatTableNumber(clientSelectedTable)
+      ) || { table_number: formatTableNumber(clientSelectedTable), status: 'LIVRE' },
+    [tables, clientSelectedTable]
+  )
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black">
+      {/* Toast de Notificação */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 font-semibold rounded-xl shadow-2xl transition-all ${
+            toast.isError
+              ? 'bg-rose-600 text-white border border-rose-400 animate-pulse'
+              : 'bg-amber-500 text-slate-950 animate-bounce'
+          }`}
+        >
+          {toast.isError ? (
+            <AlertTriangle className="w-5 h-5 shrink-0 text-white" />
+          ) : (
+            <CheckCircle className="w-5 h-5 shrink-0" />
+          )}
+          <span className="text-sm">{toast.msg}</span>
+        </div>
+      )}
+
+      {/* TOP HEADER */}
+      <header className="border-b border-slate-800 bg-slate-900/95 backdrop-blur sticky top-0 z-40 px-4 sm:px-6 py-3.5">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
+          {/* Logo & Estabelecimento */}
+          <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-gradient-to-tr from-amber-500 to-orange-500 rounded-xl shadow-md text-slate-950">
+                <StoreIcon className="w-5 h-5 stroke-[2.5]" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                    {store.name}
+                  </h1>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] uppercase font-bold rounded-full ${
+                      store.is_open
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                    }`}
+                  >
+                    {store.is_open ? 'Aberto' : 'Fechado'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  {store.city} &bull; {store.category}
+                </p>
+              </div>
+            </div>
+
+            {/* Status Realtime Mobile / Badge */}
+            <div className="flex md:hidden items-center gap-1.5 text-xs text-slate-400">
+              <Radio
+                className={`w-3.5 h-3.5 ${
+                  realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+                }`}
+              />
+              <span className="text-[11px] font-mono">{realtimeStatus}</span>
+            </div>
+          </div>
+
+          {/* Seletor das 4 Visões */}
+          <nav className="flex items-center gap-1 sm:gap-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800 overflow-x-auto w-full md:w-auto justify-center">
+            <button
+              onClick={() => setActiveView('cliente')}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
+                activeView === 'cliente'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>Cliente Delivery / Mesa</span>
+            </button>
+
+            <button
+              onClick={() => setActiveView('garcom')}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all relative shrink-0 ${
+                activeView === 'garcom'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>App Garçom</span>
+              {activeWaiterCalls.length > 0 && (
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping absolute top-1 right-1" />
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveView('kds')}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 relative ${
+                activeView === 'kds'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Flame className="w-4 h-4" />
+              <span>Cozinha KDS</span>
+              {activeKdsCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
+                  {activeKdsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveView('gestao')}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
+                activeView === 'gestao'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              <span>Caixa & Gestão</span>
+            </button>
+          </nav>
+
+          {/* Realtime Status Desktop */}
+          <div className="hidden md:flex items-center gap-3">
+            <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-800/70 border border-slate-700/80 text-xs">
+              <Radio
+                className={`w-3.5 h-3.5 ${
+                  realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+                }`}
+              />
+              <span className="text-slate-400">Realtime:</span>
+              <span className="font-semibold text-emerald-400 font-mono text-[11px]">{realtimeStatus}</span>
+            </div>
+
+            <button
+              onClick={() => fetchAllData(true)}
+              disabled={loading}
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+              title="Recarregar dados do Supabase"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ===================================================================== */}
+      {/* CORPO PRINCIPAL DE ACORDO COM A VISÃO SELECIONADA                     */}
+      {/* ===================================================================== */}
+      <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 flex-1 flex flex-col gap-6">
+
+        {/* ----------------------------------------------------------------- */}
+        {/* VISÃO 1: CLIENTE DELIVERY / MESA QR                                */}
+        {/* ----------------------------------------------------------------- */}
+        {activeView === 'cliente' && (
+          <div className="flex flex-col gap-6">
+            {/* Seletor Sub-modo: Delivery vs Mesa QR */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-4">
+              <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
+                <button
+                  onClick={() => setClientSubMode('delivery')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    clientSubMode === 'delivery'
+                      ? 'bg-amber-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Truck className="w-4 h-4" />
+                  <span>Delivery / Em Casa</span>
+                </button>
+                <button
+                  onClick={() => setClientSubMode('mesa')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                    clientSubMode === 'mesa'
+                      ? 'bg-amber-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>No Salão (Mesa QR)</span>
+                </button>
+              </div>
+
+              {clientSubMode === 'mesa' && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2 text-xs text-slate-300">
+                    <span>Mesa atual:</span>
+                    <select
+                      value={formatTableNumber(clientSelectedTable)}
+                      onChange={(e) => setClientSelectedTable(formatTableNumber(e.target.value))}
+                      className="bg-slate-800 border border-slate-700 text-amber-400 font-bold px-3 py-1.5 rounded-lg text-xs outline-none"
+                    >
+                      {tables.map((t) => {
+                        const num = formatTableNumber(t.table_number)
+                        return (
+                          <option key={num} value={num}>
+                            Mesa {num} ({t.status})
+                          </option>
+                        )
+                      })}
+                    </select>
+                  </div>
+                  <button
+                    onClick={() => handleCallWaiter(clientSelectedTable, 'Dúvida no cardápio')}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/40 text-xs font-semibold hover:bg-rose-500/30 transition-all"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    Chamar Garçom
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Grid: Cardápio de Produtos + Carrinho/Comanda */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Coluna 1 & 2: Catálogo de Produtos */}
+              <div className="lg:col-span-2 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                    <Utensils className="w-5 h-5 text-amber-400" />
+                    Cardápio do Estabelecimento
+                  </h2>
+                  <span className="text-xs text-slate-400">
+                    {products.length} itens disponíveis
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {products.map((prod) => {
+                    // Checar se produto tem ingrediente em falta
+                    const missingIngs = (prod.ingredients || []).filter((ing) =>
+                      missingIngredients.some((m) => m.toLowerCase() === ing.toLowerCase())
+                    )
+                    const hasMissing = missingIngs.length > 0
+
+                    return (
+                      <div
+                        key={prod.id}
+                        className={`p-4 rounded-2xl bg-slate-900/80 border transition-all flex flex-col justify-between gap-3 ${
+                          hasMissing ? 'border-rose-500/50 bg-rose-950/10' : 'border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">
+                                {prod.category}
+                              </span>
+                              <h3 className="text-base font-bold text-white mt-0.5">{prod.name}</h3>
+                            </div>
+                            <span className="text-sm font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 shrink-0">
+                              R$ {prod.price.toFixed(2)}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
+                            {prod.description}
+                          </p>
+
+                          {/* Alerta de Ingrediente em Falta AUTOMÁTICO */}
+                          {hasMissing && (
+                            <div className="mt-3 flex items-center gap-1.5 px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 text-xs font-semibold border border-rose-500/30">
+                              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                              <span>Ingrediente em falta: {missingIngs.join(', ')}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                          <span className="text-[11px] text-slate-500">
+                            Estação: <strong className="text-slate-300">{prod.station}</strong>
+                          </span>
+
+                          <button
+                            onClick={() => {
+                              setSelectedProductForModal(prod)
+                              setOrderQty(1)
+                              setSelectedMeatPoint('Ao Ponto')
+                              setOrderNotes('')
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-transform active:scale-95"
+                          >
+                            <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                            {clientSubMode === 'delivery' ? 'Adicionar' : 'Pedir na Mesa'}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Coluna 3: Carrinho Delivery OU Comanda Mesa QR */}
+              <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 flex flex-col justify-between">
+                {clientSubMode === 'delivery' ? (
+                  /* Modo Delivery: Carrinho e Checkout */
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                      <h3 className="font-bold text-white flex items-center gap-2">
+                        <ShoppingBag className="w-5 h-5 text-amber-400" />
+                        Seu Carrinho Delivery
+                      </h3>
+                      <span className="text-xs text-slate-400">{cart.length} item(ns)</span>
+                    </div>
+
+                    {cart.length === 0 ? (
+                      <div className="py-10 text-center text-slate-500 text-xs">
+                        <ShoppingBag className="w-8 h-8 mx-auto mb-2 opacity-30 stroke-1" />
+                        Seu carrinho está vazio. Adicione itens para pedir!
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                        {cart.map((item, idx) => (
+                          <div
+                            key={item.id}
+                            className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs flex items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="font-semibold text-white">
+                                {item.qty}x {item.product.name}
+                              </div>
+                              {item.meat_point && (
+                                <div className="text-[11px] text-amber-400">Ponto: {item.meat_point}</div>
+                              )}
+                              {item.notes && (
+                                <div className="text-[11px] text-slate-400">Obs: {item.notes}</div>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-slate-200">
+                                R$ {item.subtotal.toFixed(2)}
+                              </span>
+                              <button
+                                onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                                className="text-slate-500 hover:text-rose-400"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Formulário de Entrega */}
+                    <form onSubmit={handleCheckoutDelivery} className="space-y-3 pt-3 border-t border-slate-800">
+                      <div>
+                        <label className="text-xs text-slate-400 block mb-1">Seu Nome *</label>
+                        <input
+                          type="text"
+                          required
+                          value={deliveryForm.name}
+                          onChange={(e) => setDeliveryForm({ ...deliveryForm, name: e.target.value })}
+                          placeholder="Ex: Gabriel Souza"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-xs text-slate-400 block mb-1">Telefone / WhatsApp</label>
+                          <input
+                            type="text"
+                            value={deliveryForm.phone}
+                            onChange={(e) => setDeliveryForm({ ...deliveryForm, phone: e.target.value })}
+                            placeholder="(73) 99999-9999"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs text-slate-400 block mb-1">Tipo</label>
+                          <select
+                            value={deliveryForm.mode}
+                            onChange={(e) => setDeliveryForm({ ...deliveryForm, mode: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                          >
+                            <option value="ENTREGA">Entrega em Casa</option>
+                            <option value="RETIRADA">Retirada no Balcão</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {deliveryForm.mode === 'ENTREGA' && (
+                        <div>
+                          <label className="text-xs text-slate-400 block mb-1">Endereço & Bairro</label>
+                          <input
+                            type="text"
+                            value={deliveryForm.address}
+                            onChange={(e) => setDeliveryForm({ ...deliveryForm, address: e.target.value })}
+                            placeholder="Rua, número e bairro"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-slate-800 space-y-1 text-xs">
+                        <div className="flex justify-between text-slate-400">
+                          <span>Subtotal:</span>
+                          <span>
+                            R$ {cart.reduce((sum, item) => sum + item.subtotal, 0).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-400">
+                          <span>Taxa de Entrega:</span>
+                          <span>
+                            R${' '}
+                            {(deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-base font-bold text-amber-400 pt-1">
+                          <span>Total:</span>
+                          <span>
+                            R${' '}
+                            {(
+                              cart.reduce((sum, item) => sum + item.subtotal, 0) +
+                              (deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0)
+                            ).toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={cart.length === 0}
+                        className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50"
+                      >
+                        Confirmar e Enviar Pedido
+                      </button>
+                    </form>
+                  </div>
+                ) : (
+                  /* Modo Mesa QR: Comanda Compartilhada da Mesa */
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                      <div>
+                        <h3 className="font-bold text-white flex items-center gap-2">
+                          <QrCode className="w-5 h-5 text-amber-400" />
+                          Comanda da Mesa {formatTableNumber(clientSelectedTable)}
+                        </h3>
+                        <span className="text-[11px] text-slate-400">
+                          Salão &bull; Sincronização em Tempo Real
+                        </span>
+                      </div>
+
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          selectedTableObj.status === 'OCUPADA'
+                            ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                            : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
+                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse'
+                            : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        }`}
+                      >
+                        {selectedTableObj.status}
+                      </span>
+                    </div>
+
+                    {/* Status de Abertura da Mesa */}
+                    {selectedTableObj.status === 'LIVRE' && (
+                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                        <div className="text-xs text-amber-300 font-medium leading-relaxed">
+                          Esta mesa está <strong className="text-white">LIVRE</strong>. Solicite a abertura ou faça seu pedido para o garçom aprovar.
+                        </div>
+                        <button
+                          onClick={() => handleRequestOpenTable(clientSelectedTable)}
+                          className="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase tracking-wide transition-all shadow"
+                        >
+                          Solicitar Abertura da Mesa {formatTableNumber(clientSelectedTable)}
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO' && (
+                      <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-2.5 animate-pulse">
+                        <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+                        <span>Abertura solicitada! Aguardando o garçom aprovar no salão...</span>
+                      </div>
+                    )}
+
+                    <div className="space-y-2">
+                      <label className="text-xs text-slate-400 block">Seu Nome na Mesa:</label>
+                      <input
+                        type="text"
+                        value={clientGuestName}
+                        onChange={(e) => setClientGuestName(e.target.value)}
+                        placeholder="Ex: João"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                      />
+                    </div>
+
+                    {/* Itens já pedidos para esta mesa */}
+                    <div className="space-y-2">
+                      <span className="text-xs font-semibold text-slate-300 block">
+                        Pedidos desta Mesa ({tableOrderItems.filter((i) => formatTableNumber(i.table_number) === formatTableNumber(clientSelectedTable)).length}):
+                      </span>
+
+                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                        {tableOrderItems
+                          .filter((i) => formatTableNumber(i.table_number) === formatTableNumber(clientSelectedTable))
+                          .map((item) => (
+                            <div
+                              key={item.id}
+                              className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800 text-xs space-y-1"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-white">
+                                  {item.qty}x {item.product_name}
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                    item.status === 'PENDENTE'
+                                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                      : item.status === 'PREPARANDO'
+                                      ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                                      : item.status === 'PRONTO'
+                                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                      : 'bg-slate-700 text-slate-300'
+                                  }`}
+                                >
+                                  {item.status}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>Por: {item.guest_name}</span>
+                                <span className="font-medium text-slate-200">
+                                  R$ {(item.unit_price * item.qty).toFixed(2)}
+                                </span>
+                              </div>
+                              {item.meat_point && (
+                                <div className="text-[10px] text-amber-400 font-mono">
+                                  Ponto: {item.meat_point}
+                                </div>
+                              )}
+                              {item.notes && (
+                                <div className="text-[10px] text-slate-400 italic">
+                                  Obs: {item.notes}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                      </div>
+
+                      {/* Total Consumido na Mesa */}
+                      <div className="pt-3 border-t border-slate-800 flex justify-between items-center text-sm font-bold">
+                        <span className="text-slate-300">Total Consumido:</span>
+                        <span className="text-amber-400 text-base">
+                          R${' '}
+                          {tableOrderItems
+                            .filter((i) => formatTableNumber(i.table_number) === formatTableNumber(clientSelectedTable))
+                            .reduce((sum, i) => sum + i.unit_price * i.qty, 0)
+                            .toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* VISÃO 2: APP GARÇOM (ATENDIMENTO SALÃO)                           */}
+        {/* ----------------------------------------------------------------- */}
+        {activeView === 'garcom' && (
+          <div className="space-y-6">
+            {/* Banner de Chamados Ativos */}
+            {activeWaiterCalls.length > 0 && (
+              <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex flex-col md:flex-row items-center justify-between gap-3 animate-pulse">
+                <div className="flex items-center gap-3">
+                  <Bell className="w-6 h-6 text-rose-400 shrink-0" />
+                  <div>
+                    <h3 className="font-bold text-white text-sm">
+                      Chamado de Garçom Ativo!
+                    </h3>
+                    <p className="text-xs text-rose-300">
+                      {activeWaiterCalls.map((t) => `Mesa ${formatTableNumber(t.table_number)}: ${t.call_reason || 'Atendimento'}`).join(' | ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {activeWaiterCalls.map((t) => (
+                    <button
+                      key={t.table_number}
+                      onClick={() => handleDismissWaiterCall(t.table_number)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs"
+                    >
+                      Atender Mesa {formatTableNumber(t.table_number)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Grid de Mesas do Salão */}
+            <div>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-amber-400" />
+                  Salão - Mapa de Mesas
+                </h2>
+                <span className="text-xs text-slate-400">
+                  {tables.filter((t) => t.status === 'OCUPADA').length} ocupadas &bull;{' '}
+                  {tables.filter((t) => t.status === 'AGUARDANDO_CONFIRMACAO').length} aguardando aprovação &bull;{' '}
+                  {tables.filter((t) => t.status === 'LIVRE').length} livres
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                {tables.map((tab) => {
+                  const tableNumClean = formatTableNumber(tab.table_number)
+                  const isOcupada = tab.status === 'OCUPADA'
+                  const isAguardando = tab.status === 'AGUARDANDO_CONFIRMACAO'
+                  const tableItems = tableOrderItems.filter((i) => formatTableNumber(i.table_number) === tableNumClean)
+                  const total = tableItems.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
+
+                  return (
+                    <div
+                      key={tableNumClean}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ${
+                        isOcupada
+                          ? 'bg-blue-950/20 border-blue-500/40'
+                          : isAguardando
+                          ? 'bg-amber-950/25 border-amber-500/50 shadow-lg shadow-amber-500/10 animate-pulse'
+                          : 'bg-slate-900/60 border-slate-800'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xl font-black text-white tracking-wide">
+                            Mesa {tableNumClean}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              isOcupada
+                                ? 'bg-blue-500/20 text-blue-400'
+                                : isAguardando
+                                ? 'bg-amber-500 text-slate-950 font-extrabold'
+                                : 'bg-emerald-500/20 text-emerald-400'
+                            }`}
+                          >
+                            {tab.status}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 text-xs text-slate-400 space-y-0.5">
+                          {tab.opened_by && <div>Aberta por: <strong className="text-white">{tab.opened_by}</strong></div>}
+                          <div>Itens: <strong className="text-slate-200">{tableItems.length}</strong></div>
+                          <div>Total: <strong className="text-amber-400">R$ {total.toFixed(2)}</strong></div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                        {isAguardando && (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              onClick={() => handleConfirmTable(tableNumClean)}
+                              className="py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              Aprovar
+                            </button>
+                            <button
+                              onClick={() => handleRejectTableTrote(tableNumClean)}
+                              className="py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1"
+                              title="Recusar solicitação/trote e liberar mesa"
+                            >
+                              <X className="w-3.5 h-3.5 stroke-[3]" />
+                              Recusar
+                            </button>
+                          </div>
+                        )}
+
+                        {isOcupada && (
+                          <button
+                            onClick={() => handleRejectTableTrote(tableNumClean)}
+                            className="w-full py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/20 text-xs font-medium flex items-center justify-center gap-1 transition-all"
+                            title="Recusar trote e liberar mesa imediatamente"
+                          >
+                            <X className="w-3 h-3" />
+                            Recusar Trote / Liberar
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => {
+                            setWaiterOrderForm({ ...waiterOrderForm, table_number: tableNumClean })
+                            notify(`Mesa ${tableNumClean} selecionada para lançamento rápido`)
+                          }}
+                          className="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                        >
+                          Lançar Pedido
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Lançamento Rápido do Garçom */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">Mesa</label>
+                <select
+                  value={formatTableNumber(waiterOrderForm.table_number)}
+                  onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, table_number: formatTableNumber(e.target.value) })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                >
+                  {tables.map((t) => {
+                    const num = formatTableNumber(t.table_number)
+                    return (
+                      <option key={num} value={num}>
+                        Mesa {num} ({t.status})
+                      </option>
+                    )
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">Produto</label>
+                <select
+                  value={waiterOrderForm.product_id}
+                  onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, product_id: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                >
+                  <option value="">Selecione um produto...</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} - R$ {p.price.toFixed(2)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">Observações / Ponto</label>
+                <input
+                  type="text"
+                  placeholder="Ex: Ao ponto, sem cebola"
+                  value={waiterOrderForm.notes}
+                  onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, notes: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                />
+              </div>
+
+              <button
+                onClick={() => {
+                  const prod = products.find((p) => p.id === waiterOrderForm.product_id)
+                  if (!prod) {
+                    notify('Selecione um produto primeiro!')
+                    return
+                  }
+                  handleAddTableOrder(
+                    prod,
+                    waiterOrderForm.meat_point,
+                    waiterOrderForm.notes,
+                    1,
+                    'GARCOM',
+                    formatTableNumber(waiterOrderForm.table_number)
+                  )
+                  setWaiterOrderForm({ ...waiterOrderForm, notes: '' })
+                }}
+                className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase"
+              >
+                Enviar p/ Cozinha/Bar
+              </button>
+            </div>
+
+            {/* Itens Prontos para Entrega no Salão */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800">
+              <h3 className="text-base font-bold text-white mb-3 flex items-center gap-2">
+                <CheckCircle className="w-5 h-5 text-emerald-400" />
+                Prontos para Entregar na Mesa ({tableOrderItems.filter((i) => i.status === 'PRONTO').length})
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {tableOrderItems
+                  .filter((i) => i.status === 'PRONTO')
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="font-bold text-white text-sm">
+                          Mesa {formatTableNumber(item.table_number)} &bull; {item.qty}x {item.product_name}
+                        </div>
+                        <div className="text-xs text-emerald-300">
+                          {item.meat_point ? `Ponto: ${item.meat_point}` : ''} {item.notes ? `(${item.notes})` : ''}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleUpdateItemStatus(item.id, 'ENTREGUE')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                      >
+                        Entregue
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* VISÃO 3: COZINHA KDS (KITCHEN DISPLAY SYSTEM)                     */}
+        {/* ----------------------------------------------------------------- */}
+        {activeView === 'kds' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-800 pb-4">
+              <div className="flex items-center gap-3">
+                <ChefHat className="w-6 h-6 text-amber-400" />
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    Fila de Preparo &bull; KDS Realtime
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Sincronização imediata com comandas de mesas e pedidos de delivery
+                  </p>
+                </div>
+              </div>
+
+              {/* Filtro de Estação (COZINHA vs BAR) */}
+              <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
+                {['TODOS', 'COZINHA', 'BAR'].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setKdsStation(st)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      (kdsStation || 'TODOS').toUpperCase() === st.toUpperCase()
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Fila de Comandas */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {tableOrderItems
+                .filter((item) => {
+                  const statusNormalized = String(item.status || '').toUpperCase()
+                  const isPendingOrPreparing =
+                    statusNormalized === 'PENDENTE' || statusNormalized === 'PREPARANDO'
+
+                  const itemStation = (item.station || 'COZINHA').toUpperCase()
+                  const stationFilter = (kdsStation || 'TODOS').toUpperCase()
+                  const matchesStation =
+                    stationFilter === 'TODOS' || itemStation === stationFilter
+
+                  return isPendingOrPreparing && matchesStation
+                })
+                .map((item) => {
+                  const itemStation = (item.station || 'COZINHA').toUpperCase()
+                  const isPreparing = String(item.status || '').toUpperCase() === 'PREPARANDO'
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-4 transition-all ${
+                        isPreparing
+                          ? 'bg-blue-950/20 border-blue-500/50'
+                          : 'bg-slate-900/90 border-amber-500/30'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-base font-black text-amber-400">
+                            MESA {formatTableNumber(item.table_number)}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              itemStation === 'COZINHA'
+                                ? 'bg-orange-500/20 text-orange-400'
+                                : 'bg-cyan-500/20 text-cyan-400'
+                            }`}
+                          >
+                            {itemStation}
+                          </span>
+                        </div>
+
+                      <div className="mt-2">
+                        <h4 className="text-lg font-bold text-white">
+                          {item.qty}x {item.product_name}
+                        </h4>
+                        {item.meat_point && (
+                          <div className="mt-1 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-xs font-semibold inline-block">
+                            🥩 Ponto: {item.meat_point}
+                          </div>
+                        )}
+                        {item.notes && (
+                          <div className="mt-1.5 text-xs text-amber-300 bg-amber-500/10 p-2 rounded-lg border border-amber-500/20">
+                            Obs: {item.notes}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-400">
+                        <Clock className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Solicitado por: {item.guest_name}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-3 border-t border-slate-800">
+                      {item.status === 'PENDENTE' ? (
+                        <button
+                          onClick={() => handleUpdateItemStatus(item.id, 'PREPARANDO')}
+                          className="w-full py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs"
+                        >
+                          Iniciar Preparo
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleUpdateItemStatus(item.id, 'PRONTO')}
+                          className="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                        >
+                          Finalizar (Pronto!)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* Pedidos de Delivery na Cozinha */}
+            <div className="pt-6 border-t border-slate-800">
+              <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
+                <Truck className="w-5 h-5 text-amber-400" />
+                Deliveries em Preparo ({deliveries.filter((d) => d.status === 'EM_PREPARO').length})
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {deliveries
+                  .filter((d) => d.status === 'EM_PREPARO')
+                  .map((del) => (
+                    <div
+                      key={del.id}
+                      className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">
+                            Cliente: {del.customer_name}
+                          </span>
+                          <span className="text-xs text-slate-400 font-mono">
+                            R$ {del.total.toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-amber-300 mt-2 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80">
+                          {del.items_summary}
+                        </p>
+                      </div>
+
+                      <button
+                        onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
+                        className="py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+                      >
+                        Pronto &bull; Marcar Saiu para Entrega
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ----------------------------------------------------------------- */}
+        {/* VISÃO 4: CAIXA & GESTÃO (ADMIN / FECHAMENTO / RLS / LOGS)         */}
+        {/* ----------------------------------------------------------------- */}
+        {activeView === 'gestao' && (
+          <div className="space-y-6">
+            {/* Linha 1: Controles da Loja e Status */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-xs text-slate-400 block">Status da Loja</span>
+                  <div className="text-lg font-bold text-white">
+                    {store.is_open ? 'Aberta para Pedidos' : 'Fechada no Momento'}
+                  </div>
+                </div>
+                <button
+                  onClick={handleToggleStoreOpen}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                    store.is_open
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
+                  }`}
+                >
+                  {store.is_open ? 'Fechar Loja' : 'Abrir Loja'}
+                </button>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
+                <span className="text-xs text-slate-400 block">Taxa de Entrega Base</span>
+                <div className="text-lg font-bold text-amber-400">
+                  R$ {(store.base_delivery_fee || 5.0).toFixed(2)}
+                </div>
+                <span className="text-[11px] text-slate-500">Chave PIX: {store.pix_key || '73999999999'}</span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
+                <span className="text-xs text-slate-400 block">Endpoint Supabase</span>
+                <div className="text-xs font-mono text-amber-400 truncate mt-1">
+                  {supabaseUrl}
+                </div>
+                <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                  7 tabelas sincronizadas via Realtime
+                </span>
+              </div>
+            </div>
+
+            {/* Linha 2: Gestão de Ingredientes em Falta (Gera aviso vermelho) */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-white text-base flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 text-rose-400" />
+                    Ingredientes em Falta (Gera Aviso Vermelho no Cardápio)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Qualquer ingrediente listado aqui desativa ou alerta os produtos correspondentes instantaneamente.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Nome do ingrediente em falta (ex: Bacon Crocante, Pão Australiano)"
+                  value={newMissingInput}
+                  onChange={(e) => setNewMissingInput(e.target.value)}
+                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white focus:border-amber-500 outline-none"
+                />
+                <button
+                  onClick={handleAddMissingIngredient}
+                  className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs flex items-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                  Adicionar Falta
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-2">
+                {missingIngredients.length === 0 ? (
+                  <span className="text-xs text-slate-500">Nenhum ingrediente em falta registrado.</span>
+                ) : (
+                  missingIngredients.map((ing) => (
+                    <div
+                      key={ing}
+                      className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-semibold"
+                    >
+                      <span>{ing}</span>
+                      <button
+                        onClick={() => handleRemoveMissingIngredient(ing)}
+                        className="text-rose-400 hover:text-white"
+                        title="Remover falta e reestabelecer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Linha 3: Fechamento de Mesas do Salão */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+              <h3 className="font-bold text-white text-base flex items-center gap-2">
+                <DollarSign className="w-5 h-5 text-emerald-400" />
+                Fechamento de Conta de Mesas
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {tables
+                  .filter((t) => t.status === 'OCUPADA')
+                  .map((t) => {
+                    const tableNumClean = formatTableNumber(t.table_number)
+                    const items = tableOrderItems.filter(
+                      (i) => formatTableNumber(i.table_number) === tableNumClean && !i.paid
+                    )
+                    const total = items.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
+
+                    return (
+                      <div
+                        key={tableNumClean}
+                        className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-white">Mesa {tableNumClean}</span>
+                          <span className="text-base font-extrabold text-amber-400">
+                            R$ {total.toFixed(2)}
+                          </span>
+                        </div>
+
+                        <div className="text-xs text-slate-400 space-y-1">
+                          {items.map((i) => (
+                            <div key={i.id} className="flex justify-between">
+                              <span>
+                                {i.qty}x {i.product_name}
+                              </span>
+                              <span>R$ {(i.unit_price * i.qty).toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleCloseTableBill(tableNumClean)}
+                            className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow"
+                          >
+                            Receber & Liberar Mesa
+                          </button>
+                          <button
+                            onClick={() => handleRejectTableTrote(tableNumClean)}
+                            className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1"
+                            title="Recusar trote / Cancelar sem cobrar"
+                          >
+                            <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                            Trote
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+              </div>
+            </div>
+
+            {/* Linha 4: Histórico & Auditoria */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+              <h3 className="font-bold text-white text-base">
+                Histórico & Auditoria de Fechamentos (Snapshot p/ Reabertura)
+              </h3>
+
+              <div className="space-y-2">
+                {historyLogs.length === 0 ? (
+                  <div className="text-xs text-slate-500 py-4">Nenhum registro histórico ainda.</div>
+                ) : (
+                  historyLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs flex items-center justify-between gap-4"
+                    >
+                      <div>
+                        <div className="font-semibold text-white">{log.summary}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {new Date(log.created_at).toLocaleString()} &bull; Operador: {log.operator}
+                        </div>
+                      </div>
+
+                      {log.can_reopen && (
+                        <button
+                          onClick={() => handleReopenTableFromHistory(log)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Reabrir Mesa
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* ===================================================================== */}
+      {/* MODAL DE ADIÇÃO DE ITEM (PONTO DA CARNE & OBSERVAÇÕES)                 */}
+      {/* ===================================================================== */}
+      {selectedProductForModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-start">
+              <div>
+                <h3 className="text-lg font-bold text-white">{selectedProductForModal.name}</h3>
+                <span className="text-sm font-bold text-amber-400">
+                  R$ {selectedProductForModal.price.toFixed(2)}
+                </span>
+              </div>
+              <button
+                onClick={() => setSelectedProductForModal(null)}
+                className="text-slate-500 hover:text-white font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400 leading-relaxed">
+              {selectedProductForModal.description}
+            </p>
+
+            {/* Escolha do Ponto da Carne */}
+            {selectedProductForModal.has_meat_point && (
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-slate-300 block">Ponto da Carne:</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {['Mal Passado', 'Ao Ponto', 'Bem Passado'].map((pt) => (
+                    <button
+                      key={pt}
+                      onClick={() => setSelectedMeatPoint(pt)}
+                      className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                        selectedMeatPoint === pt
+                          ? 'bg-amber-500 text-slate-950 border-amber-500'
+                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      {pt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Observações */}
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-slate-300 block">Observações (opcional):</label>
+              <textarea
+                value={orderNotes}
+                onChange={(e) => setOrderNotes(e.target.value)}
+                placeholder="Ex: sem picles, molho à parte, bacon bem tostado"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:border-amber-500 outline-none h-20 resize-none"
+              />
+            </div>
+
+            {/* Quantidade */}
+            <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center gap-3 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
+                <button
+                  onClick={() => setOrderQty(Math.max(1, orderQty - 1))}
+                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 text-white font-bold"
+                >
+                  -
+                </button>
+                <span className="text-sm font-bold text-white px-2">{orderQty}</span>
+                <button
+                  onClick={() => setOrderQty(orderQty + 1)}
+                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 text-white font-bold"
+                >
+                  +
+                </button>
+              </div>
+
+              {clientSubMode === 'mesa' && selectedTableObj.status !== 'OCUPADA' ? (
+                <button
+                  onClick={() => {
+                    notify(
+                      selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
+                        ? `A Mesa ${formatTableNumber(clientSelectedTable)} aguarda aprovação do garçom antes de receber pedidos!`
+                        : `A Mesa ${formatTableNumber(clientSelectedTable)} está LIVRE. Solicite a abertura com o garçom primeiro!`,
+                      true
+                    )
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold text-xs uppercase transition-all flex items-center gap-1.5"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  Mesa Não Aprovada
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    if (clientSubMode === 'delivery') {
+                      handleAddToCart()
+                    } else {
+                      handleAddTableOrder(
+                        selectedProductForModal,
+                        selectedMeatPoint,
+                        orderNotes,
+                        orderQty,
+                        'CLIENTE',
+                        formatTableNumber(clientSelectedTable)
+                      )
+                      setSelectedProductForModal(null)
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase"
+                >
+                  Confirmar (R$ {(selectedProductForModal.price * orderQty).toFixed(2)})
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FOOTER */}
+      <footer className="border-t border-slate-800/80 px-6 py-4 text-center text-xs text-slate-500">
+        Pede Aqui &bull; Multi-visões (Cliente Delivery/Mesa QR, Garçom, Cozinha KDS, Caixa & Gestão) &bull; Supabase Realtime
+      </footer>
+    </div>
+  )
+}
