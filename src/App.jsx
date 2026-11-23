@@ -20,7 +20,12 @@ import {
   RotateCcw,
   ChefHat,
   Check,
-  X
+  X,
+  Lock,
+  Unlock,
+  LogOut,
+  ShieldCheck,
+  KeyRound
 } from 'lucide-react'
 import { supabase, supabaseUrl } from './lib/supabase'
 
@@ -37,6 +42,29 @@ const formatTableNumber = (num) => {
 
 // UUID real da loja no Supabase (Point da Praça)
 const STORE_UUID = '3ad108fe-8e70-49f1-b06a-a25dc21f2031'
+
+// Leitura inicial de parâmetros de URL para evitar renders em cascata
+const getInitialUrlParams = () => {
+  try {
+    if (typeof window === 'undefined') return { mesa: null, modo: null, isEquipe: false }
+    const searchParams = new URLSearchParams(window.location.search)
+    const mesa = searchParams.get('mesa')
+    const modo = searchParams.get('modo')
+    const equipe = searchParams.get('equipe')
+    const path = (window.location.pathname || '').toLowerCase()
+    const hash = (window.location.hash || '').toLowerCase()
+    const isEquipe =
+      equipe === '1' ||
+      equipe === 'true' ||
+      path.includes('/equipe') ||
+      hash === '#equipe'
+    return { mesa, modo, isEquipe }
+  } catch {
+    return { mesa: null, modo: null, isEquipe: false }
+  }
+}
+
+const INITIAL_URL = getInitialUrlParams()
 
 // Dados iniciais de fallback para garantir funcionamento imediato
 const INITIAL_STORE = {
@@ -213,8 +241,8 @@ export default function App() {
   // 4 Visões Principais do App
   const [activeView, setActiveView] = useState('cliente') // 'cliente' | 'garcom' | 'kds' | 'gestao'
 
-  // Sub-modo na Visão Cliente: Delivery vs Mesa QR
-  const [clientSubMode, setClientSubMode] = useState('delivery') // 'delivery' | 'mesa'
+  // Sub-modo na Visão Cliente: Delivery vs Mesa QR (iniciado automaticamente se ?mesa estiver na URL)
+  const [clientSubMode, setClientSubMode] = useState(() => (INITIAL_URL.mesa ? 'mesa' : 'delivery'))
 
   // Estados com sincronização das 7 tabelas
   const [store, setStore] = useState(INITIAL_STORE)
@@ -248,8 +276,10 @@ export default function App() {
     change_for: '',
   })
 
-  // Cliente Mesa QR Form (Padronizado sempre com 2 dígitos: '01')
-  const [clientSelectedTable, setClientSelectedTable] = useState('01')
+  // Cliente Mesa QR Form (Iniciado travado na mesa se ?mesa=01 estiver na URL)
+  const [clientSelectedTable, setClientSelectedTable] = useState(() =>
+    INITIAL_URL.mesa ? formatTableNumber(INITIAL_URL.mesa) : '01'
+  )
   const [clientGuestName, setClientGuestName] = useState('Você')
 
   // Garçom Form (Padronizado sempre com 2 dígitos: '01')
@@ -272,6 +302,105 @@ export default function App() {
   const notify = (msg, isError = false) => {
     setToast({ msg, isError })
     setTimeout(() => setToast(null), 4500)
+  }
+
+  // ==========================================================================
+  // CONTROLE DE ACESSO DA EQUIPE & PARÂMETROS DA URL
+  // ==========================================================================
+  // Trava a mesa se a URL contiver parâmetro ?mesa=...
+  const [isTableLocked] = useState(() => !!INITIAL_URL.mesa)
+
+  // Sessão de equipe persistida no localStorage
+  const [staffSession, setStaffSession] = useState(() => {
+    try {
+      const saved = localStorage.getItem('pedeaqui_staff_session')
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (parsed && parsed.role) return parsed
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  })
+
+  // Modal de Login da Equipe (iniciado aberto se /equipe ou ?equipe=1 na URL)
+  const [showStaffModal, setShowStaffModal] = useState(() => INITIAL_URL.isEquipe)
+  const [staffRoleSelect, setStaffRoleSelect] = useState('GARCOM')
+  const [staffPinInput, setStaffPinInput] = useState('')
+  const [staffPinError, setStaffPinError] = useState('')
+
+  // Visão efetiva: se não houver autenticação da equipe, visitantes só acessam 'cliente'
+  const effectiveView = staffSession ? activeView : 'cliente'
+
+  // Login da equipe com validação de PIN por cargo
+  const handleStaffLogin = (e) => {
+    if (e && e.preventDefault) e.preventDefault()
+    setStaffPinError('')
+
+    const pin = staffPinInput.trim()
+    let isValid = false
+
+    if (staffRoleSelect === 'GARCOM' || staffRoleSelect === 'COZINHA') {
+      if (pin === '1234' || pin === '9999') {
+        isValid = true
+      }
+    } else if (staffRoleSelect === 'CAIXA') {
+      if (pin === '9999') {
+        isValid = true
+      }
+    }
+
+    if (!isValid) {
+      const msg =
+        staffRoleSelect === 'CAIXA'
+          ? 'PIN incorreto para Caixa/Gerente! (Dica padrão: 9999)'
+          : 'PIN incorreto para Garçom/Cozinha! (Dica padrão: 1234)'
+      setStaffPinError(msg)
+      notify(msg, true)
+      return
+    }
+
+    const sessionData = {
+      role: staffRoleSelect,
+      authenticated: true,
+      timestamp: Date.now(),
+    }
+
+    try {
+      localStorage.setItem('pedeaqui_staff_session', JSON.stringify(sessionData))
+    } catch {
+      // ignore
+    }
+
+    setStaffSession(sessionData)
+    setShowStaffModal(false)
+    setStaffPinInput('')
+    setStaffPinError('')
+
+    // Redireciona para a visão do cargo escolhido
+    if (staffRoleSelect === 'GARCOM') {
+      setActiveView('garcom')
+      notify('🔓 Acesso liberado: App Garçom!')
+    } else if (staffRoleSelect === 'COZINHA') {
+      setActiveView('kds')
+      notify('🔓 Acesso liberado: Cozinha KDS!')
+    } else if (staffRoleSelect === 'CAIXA') {
+      setActiveView('gestao')
+      notify('🔓 Acesso liberado: Caixa & Gestão!')
+    }
+  }
+
+  // Logout da equipe
+  const handleStaffLogout = () => {
+    try {
+      localStorage.removeItem('pedeaqui_staff_session')
+    } catch {
+      // ignore
+    }
+    setStaffSession(null)
+    setActiveView('cliente')
+    notify('🔒 Sessão da equipe encerrada. Modo Cliente ativo.')
   }
 
   // ==========================================================================
@@ -1160,64 +1289,81 @@ export default function App() {
             </div>
           </div>
 
-          {/* Seletor das 4 Visões */}
-          <nav className="flex items-center gap-1 sm:gap-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800 overflow-x-auto w-full md:w-auto justify-center">
-            <button
-              onClick={() => setActiveView('cliente')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
-                activeView === 'cliente'
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>Cliente Delivery / Mesa</span>
-            </button>
+          {/* Seletor das 4 Visões - Exclusivo para Equipe Autenticada */}
+          {staffSession ? (
+            <nav className="flex items-center gap-1 sm:gap-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800 overflow-x-auto w-full md:w-auto justify-center">
+              <button
+                onClick={() => setActiveView('cliente')}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
+                  effectiveView === 'cliente'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>Cardápio</span>
+              </button>
 
-            <button
-              onClick={() => setActiveView('garcom')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all relative shrink-0 ${
-                activeView === 'garcom'
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <UserCheck className="w-4 h-4" />
-              <span>App Garçom</span>
-              {activeWaiterCalls.length > 0 && (
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping absolute top-1 right-1" />
-              )}
-            </button>
+              <button
+                onClick={() => setActiveView('garcom')}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all relative shrink-0 ${
+                  effectiveView === 'garcom'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <UserCheck className="w-4 h-4" />
+                <span>App Garçom</span>
+                {activeWaiterCalls.length > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping absolute top-1 right-1" />
+                )}
+              </button>
 
-            <button
-              onClick={() => setActiveView('kds')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 relative ${
-                activeView === 'kds'
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <Flame className="w-4 h-4" />
-              <span>Cozinha KDS</span>
-              {activeKdsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
-                  {activeKdsCount}
-                </span>
-              )}
-            </button>
+              <button
+                onClick={() => setActiveView('kds')}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 relative ${
+                  effectiveView === 'kds'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <Flame className="w-4 h-4" />
+                <span>Cozinha KDS</span>
+                {activeKdsCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-400 text-slate-950 font-bold">
+                    {activeKdsCount}
+                  </span>
+                )}
+              </button>
 
-            <button
-              onClick={() => setActiveView('gestao')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
-                activeView === 'gestao'
-                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              }`}
-            >
-              <LayoutDashboard className="w-4 h-4" />
-              <span>Caixa & Gestão</span>
-            </button>
-          </nav>
+              <button
+                onClick={() => setActiveView('gestao')}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
+                  effectiveView === 'gestao'
+                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <LayoutDashboard className="w-4 h-4" />
+                <span>Caixa & Gestão</span>
+              </button>
+
+              <button
+                onClick={handleStaffLogout}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-rose-400 hover:text-white hover:bg-rose-500/20 transition-all shrink-0 ml-1 font-semibold"
+                title="Sair da Área da Equipe"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sair</span>
+              </button>
+            </nav>
+          ) : (
+            <div className="hidden sm:flex items-center gap-2">
+              <span className="px-3.5 py-1 rounded-full bg-slate-800/60 border border-slate-700/60 text-slate-300 font-medium text-xs">
+                Cardápio & Pedidos Online
+              </span>
+            </div>
+          )}
 
           {/* Realtime Status Desktop */}
           <div className="hidden md:flex items-center gap-3">
@@ -1251,7 +1397,7 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {/* VISÃO 1: CLIENTE DELIVERY / MESA QR                                */}
         {/* ----------------------------------------------------------------- */}
-        {activeView === 'cliente' && (
+        {effectiveView === 'cliente' && (
           <div className="flex flex-col gap-6">
             {/* Seletor Sub-modo: Delivery vs Mesa QR */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-4">
@@ -1282,23 +1428,30 @@ export default function App() {
 
               {clientSubMode === 'mesa' && (
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-2 text-xs text-slate-300">
-                    <span>Mesa atual:</span>
-                    <select
-                      value={formatTableNumber(clientSelectedTable)}
-                      onChange={(e) => setClientSelectedTable(formatTableNumber(e.target.value))}
-                      className="bg-slate-800 border border-slate-700 text-amber-400 font-bold px-3 py-1.5 rounded-lg text-xs outline-none"
-                    >
-                      {tables.map((t) => {
-                        const num = formatTableNumber(t.table_number)
-                        return (
-                          <option key={num} value={num}>
-                            Mesa {num} ({t.status})
-                          </option>
-                        )
-                      })}
-                    </select>
-                  </div>
+                  {isTableLocked ? (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-xs shadow-sm">
+                      <QrCode className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Mesa {formatTableNumber(clientSelectedTable)} (QR Code Ativo)</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs text-slate-300">
+                      <span>Mesa atual:</span>
+                      <select
+                        value={formatTableNumber(clientSelectedTable)}
+                        onChange={(e) => setClientSelectedTable(formatTableNumber(e.target.value))}
+                        className="bg-slate-800 border border-slate-700 text-amber-400 font-bold px-3 py-1.5 rounded-lg text-xs outline-none"
+                      >
+                        {tables.map((t) => {
+                          const num = formatTableNumber(t.table_number)
+                          return (
+                            <option key={num} value={num}>
+                              Mesa {num} ({t.status})
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+                  )}
                   <button
                     onClick={() => handleCallWaiter(clientSelectedTable, 'Dúvida no cardápio')}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/40 text-xs font-semibold hover:bg-rose-500/30 transition-all"
@@ -1661,7 +1814,7 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {/* VISÃO 2: APP GARÇOM (ATENDIMENTO SALÃO)                           */}
         {/* ----------------------------------------------------------------- */}
-        {activeView === 'garcom' && (
+        {effectiveView === 'garcom' && (
           <div className="space-y-6">
             {/* Banner de Chamados Ativos */}
             {activeWaiterCalls.length > 0 && (
@@ -1907,7 +2060,7 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {/* VISÃO 3: COZINHA KDS (KITCHEN DISPLAY SYSTEM)                     */}
         {/* ----------------------------------------------------------------- */}
-        {activeView === 'kds' && (
+        {effectiveView === 'kds' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div className="flex items-center gap-3">
@@ -2073,7 +2226,7 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {/* VISÃO 4: CAIXA & GESTÃO (ADMIN / FECHAMENTO / RLS / LOGS)         */}
         {/* ----------------------------------------------------------------- */}
-        {activeView === 'gestao' && (
+        {effectiveView === 'gestao' && (
           <div className="space-y-6">
             {/* Linha 1: Controles da Loja e Status */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -2389,9 +2542,162 @@ export default function App() {
         </div>
       )}
 
+      {/* MODAL DE LOGIN DA EQUIPE */}
+      {showStaffModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-6 space-y-5 shadow-2xl relative">
+            <button
+              onClick={() => {
+                setShowStaffModal(false)
+                setStaffPinInput('')
+                setStaffPinError('')
+              }}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="text-center space-y-1.5">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <h3 className="text-lg font-bold text-white tracking-tight">
+                Acesso da Equipe
+              </h3>
+              <p className="text-xs text-slate-400">
+                Área operacional restrita aos colaboradores
+              </p>
+            </div>
+
+            {/* Seleção de Cargo */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-300 block">
+                Selecione seu cargo:
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'GARCOM', label: 'Garçom', icon: UserCheck },
+                  { id: 'COZINHA', label: 'Cozinha', icon: ChefHat },
+                  { id: 'CAIXA', label: 'Caixa', icon: LayoutDashboard },
+                ].map(({ id, label, icon: IconComponent }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setStaffRoleSelect(id)
+                      setStaffPinError('')
+                    }}
+                    className={`py-2.5 px-2 rounded-xl text-xs font-bold border flex flex-col items-center gap-1.5 transition-all ${
+                      staffRoleSelect === id
+                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
+                        : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <IconComponent className="w-4 h-4" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Input do PIN */}
+            <form onSubmit={handleStaffLogin} className="space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-center text-xs">
+                  <label className="font-semibold text-slate-300">
+                    Senha / PIN de Acesso:
+                  </label>
+                  <span className="text-[11px] text-slate-500 font-mono">
+                    {staffRoleSelect === 'CAIXA' ? 'PIN: 9999' : 'PIN: 1234'}
+                  </span>
+                </div>
+                <div className="relative">
+                  <input
+                    type="password"
+                    maxLength={6}
+                    autoFocus
+                    value={staffPinInput}
+                    onChange={(e) => {
+                      setStaffPinInput(e.target.value)
+                      setStaffPinError('')
+                    }}
+                    placeholder="••••"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-3 px-4 text-center font-mono text-2xl tracking-[0.4em] text-white focus:border-amber-500 outline-none"
+                  />
+                  <KeyRound className="w-4 h-4 text-slate-600 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {staffPinError && (
+                  <p className="text-[11px] text-rose-400 font-medium text-center">
+                    {staffPinError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowStaffModal(false)
+                    setStaffPinInput('')
+                    setStaffPinError('')
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase shadow transition-all active:scale-95 flex items-center justify-center gap-1.5"
+                >
+                  <Unlock className="w-3.5 h-3.5 stroke-[2.5]" />
+                  Liberar
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* FOOTER */}
-      <footer className="border-t border-slate-800/80 px-6 py-4 text-center text-xs text-slate-500">
-        Pede Aqui &bull; Multi-visões (Cliente Delivery/Mesa QR, Garçom, Cozinha KDS, Caixa & Gestão) &bull; Supabase Realtime
+      <footer className="border-t border-slate-800/80 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <div>
+          {store.name} &bull; Cardápio Digital &bull; Sincronização Realtime
+        </div>
+
+        <div>
+          {staffSession ? (
+            <div className="flex items-center gap-2 text-slate-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span>
+                Equipe:{' '}
+                <strong className="text-emerald-400 font-semibold">
+                  {staffSession.role === 'CAIXA'
+                    ? 'Caixa / Gerente'
+                    : staffSession.role === 'COZINHA'
+                    ? 'Cozinha KDS'
+                    : 'Garçom'}
+                </strong>
+              </span>
+              <button
+                onClick={handleStaffLogout}
+                className="ml-2 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-400 hover:text-rose-300 font-semibold transition-colors flex items-center gap-1"
+                title="Sair da área da equipe"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Sair</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => setShowStaffModal(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-all font-medium"
+              title="Acesso exclusivo para funcionários (PIN)"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Área da Equipe</span>
+            </button>
+          )}
+        </div>
       </footer>
     </div>
   )
