@@ -1739,11 +1739,10 @@ export default function App() {
 
       {/* TOP HEADER */}
       <header
-        className={`border-b backdrop-blur sticky top-0 z-40 px-4 sm:px-6 py-2.5 ${
-          effectiveView === 'cliente'
-            ? 'border-slate-800 bg-slate-900/95 shadow-[0_1px_0_rgba(28,25,23,0.04)]'
-            : 'border-white/5 bg-[#0B0F19]/95'
-        }`}
+        className={`border-b backdrop-blur sticky top-0 z-40 px-4 sm:px-6 py-2.5 ${effectiveView === 'cliente'
+          ? 'border-slate-800 bg-slate-900/95 shadow-[0_1px_0_rgba(28,25,23,0.04)]'
+          : 'border-white/5 bg-[#0B0F19]/95'
+          }`}
       >
         <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-2.5 lg:gap-3">
           {/* Logotipo Oficial PedeAqui & Estabelecimento */}
@@ -1788,7 +1787,7 @@ export default function App() {
 
           {/* Seletor das 4 Visões - Exclusivo para Equipe Autenticada */}
           {staffSession ? (
-            <nav className="flex flex-wrap md:flex-nowrap items-center justify-center gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800 w-full lg:w-auto md:overflow-visible shrink-0">
+            <nav className="flex flex-wrap justify-center items-center gap-1 p-1 bg-slate-950/80 rounded-xl border border-slate-800 w-full lg:w-auto shrink-0">
               <button
                 onClick={() => setActiveView('cliente')}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${effectiveView === 'cliente'
@@ -1839,15 +1838,6 @@ export default function App() {
               >
                 <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
                 <span>Caixa & Gestão</span>
-              </button>
-
-              <button
-                onClick={handleStaffLogout}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-rose-400 hover:text-white hover:bg-rose-500/20 transition-all whitespace-nowrap shrink-0 font-semibold cursor-pointer"
-                title="Sair da Área da Equipe"
-              >
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-                <span>Sair</span>
               </button>
             </nav>
           ) : (
