@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useId } from 'react'
 import {
   ShoppingBag,
   UserCheck,
@@ -171,6 +171,125 @@ function generatePixPayload({ pixKey, merchantName, merchantCity, amount, txid }
   // Calcula o CRC16 sobre toda a string incluindo '6304'
   const crc = crc16Ccitt(payload)
   return `${payload}${crc}`
+}
+
+// =============================================================================
+// IDENTIDADE VISUAL OFICIAL PEDEAQUI
+// =============================================================================
+const BRAND = {
+  brasa: '#FF5A1F',
+  ambar: '#F59E0B',
+  grafite: '#1C1917',
+  noite: '#0B0F19',
+  creme: '#FAF9F6',
+}
+
+// Marca vetorial (pin/balão de pedido em gradiente Laranja Brasa com detalhes de QR Code)
+function PedeAquiMark({ size = 40, className = '' }) {
+  const gradId = `pa-grad-${useId().replace(/:/g, '')}`
+  return (
+    <svg
+      width={size}
+      height={(size * 56) / 48}
+      viewBox="0 0 48 56"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      role="img"
+      aria-label="PedeAqui"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="6" y1="2" x2="44" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor={BRAND.brasa} />
+          <stop offset="1" stopColor={BRAND.ambar} />
+        </linearGradient>
+      </defs>
+      {/* Pin / balão de pedido */}
+      <path
+        fill={`url(#${gradId})`}
+        d="M24 2C12.4 2 3 11.2 3 22.6c0 14.8 17.6 29.6 19.6 31.2a2.2 2.2 0 0 0 2.8 0C27.4 52.2 45 37.4 45 22.6 45 11.2 35.6 2 24 2z"
+      />
+      {/* Placa interna com QR Code estilizado */}
+      <rect x="12" y="10.5" width="24" height="24" rx="5" fill="#FFFFFF" />
+      <rect x="15" y="13.5" width="7" height="7" rx="1.6" fill={BRAND.brasa} />
+      <rect x="17.2" y="15.7" width="2.6" height="2.6" rx="0.6" fill="#FFFFFF" />
+      <rect x="26" y="13.5" width="7" height="7" rx="1.6" fill={BRAND.brasa} />
+      <rect x="28.2" y="15.7" width="2.6" height="2.6" rx="0.6" fill="#FFFFFF" />
+      <rect x="15" y="24.5" width="7" height="7" rx="1.6" fill={BRAND.brasa} />
+      <rect x="17.2" y="26.7" width="2.6" height="2.6" rx="0.6" fill="#FFFFFF" />
+      <rect x="26" y="24.5" width="3" height="3" rx="0.6" fill={BRAND.noite} />
+      <rect x="30" y="28.5" width="3" height="3" rx="0.6" fill={BRAND.noite} />
+      <rect x="26" y="28.5" width="3" height="3" rx="0.6" fill={BRAND.ambar} />
+      {/* Brilho */}
+      <circle cx="38" cy="9" r="2.2" fill="#FFFFFF" fillOpacity="0.55" />
+    </svg>
+  )
+}
+
+// Logotipo Oficial PedeAqui: marca + tipografia "Pede" (branco/grafite) + "Aqui" (laranja) + selo da cidade
+function PedeAquiLogo({ size = 36, theme = 'dark', city = '', showCity = true, tagline = '', className = '' }) {
+  const pedeColor = theme === 'light' ? BRAND.grafite : '#FFFFFF'
+  const subColor = theme === 'light' ? '#78716C' : '#94A3B8'
+  return (
+    <div className={`flex items-center gap-2.5 select-none ${className}`}>
+      <PedeAquiMark size={size} className="shrink-0 drop-shadow-[0_4px_10px_rgba(255,90,31,0.35)]" />
+      <div className="leading-none">
+        <div
+          className="font-extrabold tracking-tight"
+          style={{ fontSize: Math.round(size * 0.62), lineHeight: 1 }}
+        >
+          <span style={{ color: pedeColor }}>Pede</span>
+          <span
+            style={{
+              backgroundImage: `linear-gradient(90deg, ${BRAND.brasa}, ${BRAND.ambar})`,
+              WebkitBackgroundClip: 'text',
+              backgroundClip: 'text',
+              color: 'transparent',
+            }}
+          >
+            Aqui
+          </span>
+        </div>
+        {(tagline || (showCity && city)) && (
+          <div className="flex items-center gap-1.5 mt-1">
+            {showCity && city && (
+              <span
+                className="px-1.5 py-[2px] rounded-full text-[9px] font-bold uppercase tracking-wider"
+                style={{
+                  color: BRAND.brasa,
+                  backgroundColor: 'rgba(255,90,31,0.10)',
+                  border: '1px solid rgba(255,90,31,0.28)',
+                }}
+              >
+                📍 {city}
+              </span>
+            )}
+            {tagline && (
+              <span className="text-[10px] font-semibold" style={{ color: subColor }}>
+                {tagline}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// Emoji apetitoso por categoria/nome do prato (sem depender de imagens externas)
+function getProductEmoji(prod) {
+  const name = String(prod?.name || '').toLowerCase()
+  const cat = String(prod?.category || '').toLowerCase()
+  if (name.includes('chopp') || name.includes('cerveja')) return '🍺'
+  if (name.includes('suco')) return '🍊'
+  if (name.includes('coca') || name.includes('refri') || name.includes('guaran')) return '🥤'
+  if (name.includes('batata') || name.includes('fritas')) return '🍟'
+  if (name.includes('pizza')) return '🍕'
+  if (name.includes('açaí') || name.includes('acai') || cat.includes('sobremesa')) return '🍨'
+  if (cat.includes('bebida')) return '🥤'
+  if (cat.includes('porç') || cat.includes('porc') || cat.includes('petisco')) return '🍗'
+  if (cat.includes('hamb') || name.includes('burg')) return '🍔'
+  return '🍽️'
 }
 
 // UUID real da loja no Supabase (Point da Praça)
@@ -1595,15 +1714,20 @@ export default function App() {
   )
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black">
+    <div
+      className={`min-h-screen flex flex-col font-sans selection:bg-[#FF5A1F] selection:text-white ${
+        effectiveView === 'cliente'
+          ? 'pa-client bg-[#FAF9F6] text-stone-800'
+          : 'pa-ops bg-[#0B0F19] text-slate-100'
+      }`}
+    >
       {/* Toast de Notificação (Topo no Mobile para não cobrir a barra inferior; Canto inferior no Desktop) */}
       {toast && (
         <div
-          className={`fixed top-3 inset-x-3 sm:inset-x-auto sm:top-auto sm:bottom-5 sm:right-5 z-[60] max-w-md mx-auto sm:mx-0 flex items-center gap-2.5 px-4 py-3 font-semibold rounded-2xl shadow-2xl transition-all ${
-            toast.isError
-              ? 'bg-rose-600 text-white border border-rose-400 animate-pulse'
-              : 'bg-amber-500 text-slate-950 animate-bounce'
-          }`}
+          className={`fixed top-3 inset-x-3 sm:inset-x-auto sm:top-auto sm:bottom-5 sm:right-5 z-[60] max-w-md mx-auto sm:mx-0 flex items-center gap-2.5 px-4 py-3 font-semibold rounded-2xl shadow-2xl transition-all ${toast.isError
+            ? 'bg-rose-600 text-white border border-rose-400 animate-pulse'
+            : 'bg-amber-500 text-slate-950 animate-bounce'
+            }`}
         >
           {toast.isError ? (
             <AlertTriangle className="w-5 h-5 shrink-0 text-white" />
@@ -1615,17 +1739,27 @@ export default function App() {
       )}
 
       {/* TOP HEADER */}
-      <header className="border-b border-slate-800 bg-slate-900/95 backdrop-blur sticky top-0 z-40 px-4 sm:px-6 py-3.5">
+      <header
+        className={`border-b backdrop-blur sticky top-0 z-40 px-4 sm:px-6 py-3 ${
+          effectiveView === 'cliente'
+            ? 'border-slate-800 bg-slate-900/95 shadow-[0_1px_0_rgba(28,25,23,0.04)]'
+            : 'border-white/5 bg-[#0B0F19]/95'
+        }`}
+      >
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
-          {/* Logo & Estabelecimento */}
+          {/* Logotipo Oficial PedeAqui & Estabelecimento */}
           <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-gradient-to-tr from-amber-500 to-orange-500 rounded-xl shadow-md text-slate-950">
-                <StoreIcon className="w-5 h-5 stroke-[2.5]" />
-              </div>
-              <div>
+            <div className="flex items-center gap-3 min-w-0">
+              <PedeAquiLogo
+                size={34}
+                theme={effectiveView === 'cliente' ? 'light' : 'dark'}
+                showCity={false}
+              />
+              <div className="h-8 w-px bg-slate-700/60 hidden sm:block" />
+              <div className="min-w-0 hidden sm:block">
                 <div className="flex items-center gap-2">
-                  <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                  <StoreIcon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <h1 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[220px]">
                     {store.name}
                   </h1>
                   <span
@@ -1637,8 +1771,8 @@ export default function App() {
                     {store.is_open ? 'Aberto' : 'Fechado'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
-                  {store.city} &bull; {store.category}
+                <p className="text-xs text-slate-400 truncate">
+                  📍 {store.city} &bull; {store.category}
                 </p>
               </div>
             </div>
@@ -1758,6 +1892,31 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {effectiveView === 'cliente' && (
           <div className="flex flex-col gap-6">
+            {/* Hero acolhedor do estabelecimento (Identidade PedeAqui) */}
+            <div
+              className="relative overflow-hidden rounded-3xl p-5 sm:p-6 shadow-[0_18px_40px_-18px_rgba(255,90,31,0.55)]"
+              style={{ backgroundImage: `linear-gradient(120deg, ${BRAND.brasa} 0%, #FF7A2F 45%, ${BRAND.ambar} 100%)` }}
+            >
+              <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-white/15" aria-hidden="true" />
+              <div className="absolute right-5 bottom-3 text-6xl sm:text-7xl" aria-hidden="true">
+                🍔
+              </div>
+              <div className="relative max-w-[75%] space-y-1.5">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/20 text-[10px] font-bold uppercase tracking-wider"
+                  style={{ color: '#FFFFFF' }}
+                >
+                  {store.is_open ? '🟢 Aberto agora' : '🔴 Fechado no momento'} &bull; {store.delivery_time || '25-35 min'}
+                </span>
+                <h2 className="text-xl sm:text-2xl font-extrabold leading-tight" style={{ color: '#FFFFFF' }}>
+                  {store.name}
+                </h2>
+                <p className="text-xs sm:text-sm font-medium" style={{ color: 'rgba(255,255,255,0.9)' }}>
+                  📍 {store.city} &bull; {store.category}
+                </p>
+              </div>
+            </div>
+
             {/* Aviso Claro de Estabelecimento Fechado na Visão do Cliente */}
             {!store.is_open && (
               <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
@@ -1785,22 +1944,20 @@ export default function App() {
               <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800 w-full sm:w-auto">
                 <button
                   onClick={() => setClientSubMode('delivery')}
-                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                    clientSubMode === 'delivery'
-                      ? 'bg-amber-500 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${clientSubMode === 'delivery'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'
+                    }`}
                 >
                   <Truck className="w-4 h-4 shrink-0" />
                   <span className="truncate">Delivery / Em Casa</span>
                 </button>
                 <button
                   onClick={() => setClientSubMode('mesa')}
-                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                    clientSubMode === 'mesa'
-                      ? 'bg-amber-500 text-slate-950 shadow'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${clientSubMode === 'mesa'
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'
+                    }`}
                 >
                   <QrCode className="w-4 h-4 shrink-0" />
                   <span className="truncate">No Salão (Mesa QR)</span>
@@ -1869,20 +2026,33 @@ export default function App() {
                     return (
                       <div
                         key={prod.id}
-                        className={`p-4 rounded-2xl bg-slate-900/80 border transition-all flex flex-col justify-between gap-3 ${hasMissing ? 'border-rose-500/50 bg-rose-950/10' : 'border-slate-800 hover:border-slate-700'
+                        className={`pa-product-card p-4 rounded-2xl bg-slate-900/80 border transition-all flex flex-col justify-between gap-3 ${hasMissing ? 'border-rose-500/50 bg-rose-950/10' : 'border-slate-800 hover:border-slate-700'
                           }`}
                       >
                         <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">
-                                {prod.category}
-                              </span>
-                              <h3 className="text-base font-bold text-white mt-0.5">{prod.name}</h3>
+                          <div className="flex items-start gap-3">
+                            {/* Emoji apetitoso do prato */}
+                            <div
+                              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-3xl sm:text-4xl shrink-0"
+                              style={{
+                                background: 'linear-gradient(135deg, rgba(255,90,31,0.14), rgba(245,158,11,0.18))',
+                                border: '1px solid rgba(255,90,31,0.18)',
+                              }}
+                              aria-hidden="true"
+                            >
+                              {getProductEmoji(prod)}
                             </div>
-                            <span className="text-sm font-bold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 shrink-0">
-                              R$ {prod.price.toFixed(2)}
-                            </span>
+                            <div className="flex-1 min-w-0 flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider">
+                                  {prod.category}
+                                </span>
+                                <h3 className="text-base font-extrabold text-white mt-0.5 leading-snug">{prod.name}</h3>
+                              </div>
+                              <span className="pa-price text-sm font-extrabold text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20 shrink-0">
+                                R$ {prod.price.toFixed(2)}
+                              </span>
+                            </div>
                           </div>
 
                           <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
@@ -2437,10 +2607,9 @@ export default function App() {
                             Mesa {tableNumClean}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold truncate max-w-[140px] ${
-                              isOcupada
-                                ? 'bg-blue-500/20 text-blue-400'
-                                : isAguardando
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold truncate max-w-[140px] ${isOcupada
+                              ? 'bg-blue-500/20 text-blue-400'
+                              : isAguardando
                                 ? 'bg-amber-500 text-slate-950 font-extrabold animate-pulse'
                                 : 'bg-emerald-500/20 text-emerald-400'
                               }`}
@@ -3413,8 +3582,8 @@ export default function App() {
 
             {/* Gerador de Plaquinhas QR Code das Mesas (Visível em Gestão e Visão Completa) */}
             {(gestaoSubTab === 'gestao' || gestaoSubTab === 'todos') && (
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="pa-print-area p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
                   <div>
                     <h3 className="font-bold text-white text-base flex items-center gap-2">
                       <QrCode className="w-5 h-5 text-amber-400" />
@@ -3434,49 +3603,63 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 print:grid-cols-3 print:gap-6">
                   {tables.map((t) => {
                     const numClean = formatTableNumber(t.table_number)
                     const tableUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=${numClean}`
                     return (
-                      <div
-                        key={numClean}
-                        className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center text-center space-y-3 relative group hover:border-amber-500/40 transition-all shadow-lg"
-                      >
-                        {/* Topo da Plaquinha */}
-                        <div className="space-y-0.5">
-                          <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block truncate max-w-[160px]">
-                            {store.name || 'Point da Praça'}
-                          </span>
-                          <span className="text-[11px] text-slate-400 block font-medium">
-                            Cardápio & Comanda
-                          </span>
+                      <div key={numClean} className="pa-plaque flex flex-col gap-2">
+                        {/* Moldura de impressão profissional (display de acrílico) */}
+                        <div
+                          className="relative rounded-[22px] p-[3px] shadow-xl"
+                          style={{ backgroundImage: `linear-gradient(135deg, ${BRAND.brasa}, ${BRAND.ambar})` }}
+                        >
+                          <div className="rounded-[19px] bg-white px-4 pt-4 pb-3.5 flex flex-col items-center text-center gap-3">
+                            {/* Logotipo Oficial */}
+                            <PedeAquiLogo size={30} theme="light" city={store.city || 'Itororó-BA'} />
+
+                            {/* Estabelecimento */}
+                            <span
+                              className="text-[11px] font-bold uppercase tracking-wider truncate max-w-[190px]"
+                              style={{ color: '#57534E' }}
+                            >
+                              {store.name || 'Point da Praça'}
+                            </span>
+
+                            {/* QR Code SVG Real escaneável com celular */}
+                            <div
+                              className="p-2.5 rounded-2xl bg-white"
+                              style={{ border: '2px dashed rgba(255,90,31,0.45)' }}
+                            >
+                              <QRCodeSVG
+                                value={tableUrl}
+                                size={136}
+                                level="M"
+                                includeMargin={false}
+                                fgColor={BRAND.noite}
+                              />
+                            </div>
+
+                            {/* Número da mesa em destaque */}
+                            <div
+                              className="w-full py-1.5 rounded-xl text-white font-black tracking-[0.18em] text-sm"
+                              style={{ backgroundImage: `linear-gradient(90deg, ${BRAND.brasa}, ${BRAND.ambar})` }}
+                            >
+                              MESA {numClean}
+                            </div>
+
+                            {/* Chamada oficial */}
+                            <p className="text-[12px] font-extrabold leading-tight" style={{ color: BRAND.grafite }}>
+                              📱 Aponte a câmera do celular para pedir
+                            </p>
+                            <p className="text-[9.5px] font-medium -mt-2" style={{ color: '#A8A29E' }}>
+                              Cardápio • Comanda • Pix na mesa
+                            </p>
+                          </div>
                         </div>
 
-                        {/* Destaque do Número da Mesa */}
-                        <div className="w-full py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-                          <span className="text-sm font-black text-amber-400 tracking-wider">
-                            MESA {numClean}
-                          </span>
-                        </div>
-
-                        {/* QR Code SVG Real escaneável com celular */}
-                        <div className="p-2.5 bg-white rounded-xl shadow-md border border-slate-200">
-                          <QRCodeSVG
-                            value={tableUrl}
-                            size={130}
-                            level="M"
-                            includeMargin={false}
-                          />
-                        </div>
-
-                        {/* Instruções */}
-                        <p className="text-[10px] text-slate-400 leading-tight">
-                          Aponte a câmera do celular para abrir o cardápio
-                        </p>
-
-                        {/* Ações: Copiar Link e Abrir Link */}
-                        <div className="w-full pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
+                        {/* Ações: Copiar Link e Abrir Link (não saem na impressão) */}
+                        <div className="w-full flex items-center gap-1.5 print:hidden">
                           <button
                             type="button"
                             onClick={() => {
@@ -3788,11 +3971,10 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={cart.length === 0 || !store.is_open}
-                    className={`w-full min-h-[48px] py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${
-                      !store.is_open
-                        ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
-                        : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 shadow-lg cursor-pointer'
-                    }`}
+                    className={`w-full min-h-[48px] py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${!store.is_open
+                      ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 shadow-lg cursor-pointer'
+                      }`}
                   >
                     {!store.is_open ? 'Loja Fechada no Momento' : 'Confirmar e Enviar Pedido'}
                   </button>
@@ -3817,13 +3999,12 @@ export default function App() {
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-slate-400">Status da Mesa:</span>
                       <span
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                          selectedTableObj.status === 'OCUPADA'
-                            ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                            : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${selectedTableObj.status === 'OCUPADA'
+                          ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                          : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
                             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse'
                             : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        }`}
+                          }`}
                       >
                         {selectedTableObj.status}
                       </span>
@@ -4002,11 +4183,10 @@ export default function App() {
                     <button
                       key={pt}
                       onClick={() => setSelectedMeatPoint(pt)}
-                      className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                        selectedMeatPoint === pt
-                          ? 'bg-amber-500 text-slate-950 border-amber-500'
-                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
-                      }`}
+                      className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${selectedMeatPoint === pt
+                        ? 'bg-amber-500 text-slate-950 border-amber-500'
+                        : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                        }`}
                     >
                       {pt}
                     </button>
@@ -4146,11 +4326,10 @@ export default function App() {
                       setStaffRoleSelect(id)
                       setStaffPinError('')
                     }}
-                    className={`min-h-[54px] py-2.5 px-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      staffRoleSelect === id
-                        ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
-                        : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
-                    }`}
+                    className={`min-h-[54px] py-2.5 px-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${staffRoleSelect === id
+                      ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
+                      : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                      }`}
                   >
                     <IconComponent className="w-4 h-4" />
                     <span>{label}</span>
@@ -4301,11 +4480,10 @@ export default function App() {
                           setTimeout(() => setCopiedPix(false), 3000)
                         }
                       }}
-                      className={`w-full min-h-[46px] py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${
-                        copiedPix
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                      }`}
+                      className={`w-full min-h-[46px] py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${copiedPix
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                        }`}
                     >
                       {copiedPix ? (
                         <>
@@ -4420,11 +4598,10 @@ export default function App() {
                         key={method}
                         type="button"
                         onClick={() => setCloseTableModal({ ...closeTableModal, paymentMethod: method })}
-                        className={`min-h-[44px] py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                          closeTableModal.paymentMethod === method
-                            ? 'bg-amber-500 text-slate-950 border-amber-500'
-                            : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
-                        }`}
+                        className={`min-h-[44px] py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${closeTableModal.paymentMethod === method
+                          ? 'bg-amber-500 text-slate-950 border-amber-500'
+                          : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
                       >
                         {method}
                       </button>
@@ -4588,12 +4765,18 @@ export default function App() {
 
       {/* FOOTER (Com margem inferior extra no celular do cliente por causa da barra fixa) */}
       <footer
-        className={`border-t border-slate-800/80 px-4 sm:px-6 pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 ${
-          effectiveView === 'cliente' ? 'pb-24 lg:pb-4' : 'pb-4'
-        }`}
+        className={`border-t border-slate-800/80 px-4 sm:px-6 pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 ${effectiveView === 'cliente' ? 'pb-24 lg:pb-4' : 'pb-4'
+          }`}
       >
-        <div>
-          {store.name} &bull; Cardápio Digital &bull; Sincronização Realtime
+        <div className="flex items-center gap-2.5">
+          <PedeAquiMark size={18} />
+          <span>
+            <strong className="font-extrabold" style={{ color: effectiveView === 'cliente' ? BRAND.grafite : '#FFFFFF' }}>
+              Pede
+            </strong>
+            <strong className="font-extrabold" style={{ color: BRAND.brasa }}>Aqui</strong>
+            {' '}&bull; {store.name} &bull; Cardápio Digital &bull; Sincronização Realtime
+          </span>
         </div>
 
         <div>
