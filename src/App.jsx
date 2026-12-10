@@ -25,8 +25,13 @@ import {
   Unlock,
   LogOut,
   ShieldCheck,
-  KeyRound
+  KeyRound,
+  Copy,
+  ExternalLink,
+  Printer,
+  Sparkles
 } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { supabase, supabaseUrl } from './lib/supabase'
 
 // Função utilitária para padronizar table_number em 2 dígitos limpos sem cerquilha (ex: '01', '02')
@@ -38,6 +43,73 @@ const formatTableNumber = (num) => {
   }
   const parsed = parseInt(clean, 10)
   return parsed.toString().padStart(2, '0')
+}
+
+// =============================================================================
+// GERADOR OFICIAL DE PIX COPIA E COLA (PADRÃO BR CODE / BANCO CENTRAL EMV)
+// =============================================================================
+// Algoritmo CRC16-CCITT (polinômio 0x1021, valor inicial 0xFFFF)
+function crc16Ccitt(str) {
+  let crc = 0xffff
+  for (let c = 0; c < str.length; c++) {
+    crc ^= str.charCodeAt(c) << 8
+    for (let i = 0; i < 8; i++) {
+      if ((crc & 0x8000) !== 0) {
+        crc = ((crc << 1) ^ 0x1021) & 0xffff
+      } else {
+        crc = (crc << 1) & 0xffff
+      }
+    }
+  }
+  return crc.toString(16).toUpperCase().padStart(4, '0')
+}
+
+// Formata Tag-Length-Value (TLV)
+function formatTLV(id, value) {
+  const str = String(value ?? '')
+  const len = String(str.length).padStart(2, '0')
+  return `${id}${len}${str}`
+}
+
+// Remove acentos e caracteres especiais para nomes/cidades no padrão EMV
+function removeAccents(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+}
+
+// Gerador Real de Pix Copia e Cola (BR Code EMV / BCB Standard)
+function generatePixPayload({ pixKey, merchantName, merchantCity, amount, txid }) {
+  const cleanKey = String(pixKey || '73999999999').trim()
+  const cleanName = removeAccents(merchantName || 'Point da Praca').slice(0, 25) || 'Point da Praca'
+  const cleanCity = removeAccents(merchantCity || 'Itororo').slice(0, 15) || 'Itororo'
+  const cleanTxid = String(txid || '***').replace(/[^a-zA-Z0-9]/g, '').slice(0, 25) || '***'
+
+  // Subtags da Conta do Comerciante (Tag 26)
+  const accountInfo = formatTLV('00', 'br.gov.bcb.pix') + formatTLV('01', cleanKey)
+
+  // Montagem do payload EMV sem o CRC
+  let payload = ''
+  payload += formatTLV('00', '01') // Payload Format Indicator
+  payload += formatTLV('26', accountInfo) // Merchant Account Information (PIX)
+  payload += formatTLV('52', '0000') // Merchant Category Code (0000 = Geral)
+  payload += formatTLV('53', '986') // Transaction Currency (986 = Real Brasileiro BRL)
+
+  const numAmount = Number(amount)
+  if (!isNaN(numAmount) && numAmount > 0) {
+    payload += formatTLV('54', numAmount.toFixed(2)) // Transaction Amount
+  }
+
+  payload += formatTLV('58', 'BR') // Country Code (BR)
+  payload += formatTLV('59', cleanName) // Merchant Name
+  payload += formatTLV('60', cleanCity) // Merchant City
+  payload += formatTLV('62', formatTLV('05', cleanTxid)) // Additional Data Field (txid / Identificador)
+  payload += '6304' // CRC16 Tag + Length placeholder
+
+  // Calcula o CRC16 sobre toda a string incluindo '6304'
+  const crc = crc16Ccitt(payload)
+  return `${payload}${crc}`
 }
 
 // UUID real da loja no Supabase (Point da Praça)
@@ -297,6 +369,21 @@ export default function App() {
 
   // Gestão / Adicionar Ingrediente em Falta
   const [newMissingInput, setNewMissingInput] = useState('')
+
+  // Modal de Pagamento Pix Real (Padrão BR Code EMV Banco Central)
+  const [pixModal, setPixModal] = useState({
+    isOpen: false,
+    title: '',
+    amount: 0,
+    tableNumber: null,
+    txid: '',
+    isDelivery: false,
+    guestName: '',
+  })
+  const [copiedPix, setCopiedPix] = useState(false)
+  const [showPixKeyInput, setShowPixKeyInput] = useState(false)
+  const [editingPixKey, setEditingPixKey] = useState('')
+  const [isSavingPixKey, setIsSavingPixKey] = useState(false)
 
   // Toast temporário de notificação (suporte a sucesso e erro visual)
   const notify = (msg, isError = false) => {
@@ -595,6 +682,18 @@ export default function App() {
     setDeliveries((prev) => [newDelivery, ...prev])
     setCart([])
     notify('🎉 Pedido de Delivery enviado com sucesso para a Cozinha!')
+
+    if (deliveryForm.payment_method === 'PIX_APP') {
+      setPixModal({
+        isOpen: true,
+        title: 'Pagamento PIX do Pedido Delivery',
+        amount: total,
+        tableNumber: null,
+        txid: 'DELIVERY',
+        isDelivery: true,
+        guestName: deliveryForm.name,
+      })
+    }
 
     // Persistir no Supabase
     try {
@@ -1210,6 +1309,35 @@ export default function App() {
     }
   }
 
+  // Atualizar/Salvar Chave PIX da Loja (Gestão / Caixa)
+  const handleSavePixKey = async (newKey) => {
+    const cleanKey = String(newKey || '').trim()
+    if (!cleanKey) {
+      notify('Por favor, informe uma chave PIX válida!', true)
+      return
+    }
+    setIsSavingPixKey(true)
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+    setStore((prev) => ({ ...prev, pix_key: cleanKey }))
+    notify('Chave PIX atualizada com sucesso!')
+    try {
+      const { error } = await supabase
+        .from('stores')
+        .update({ pix_key: cleanKey })
+        .eq('id', storeId)
+      if (error) {
+        console.error('Erro ao salvar chave PIX no Supabase:', error)
+        notify(`Erro ao sincronizar chave PIX no Supabase: ${error.message}`, true)
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao salvar chave PIX:', err)
+      notify(`Erro de conexão ao salvar chave PIX: ${err.message}`, true)
+    } finally {
+      setIsSavingPixKey(false)
+      setShowPixKeyInput(false)
+    }
+  }
+
   // Total de chamados ativos de garçom
   const activeWaiterCalls = useMemo(() => tables.filter((t) => t.waiter_call), [tables])
 
@@ -1792,17 +1920,96 @@ export default function App() {
                           ))}
                       </div>
 
-                      {/* Total Consumido na Mesa */}
-                      <div className="pt-3 border-t border-slate-800 flex justify-between items-center text-sm font-bold">
-                        <span className="text-slate-300">Total Consumido:</span>
-                        <span className="text-amber-400 text-base">
-                          R${' '}
-                          {tableOrderItems
-                            .filter((i) => formatTableNumber(i.table_number) === formatTableNumber(clientSelectedTable))
-                            .reduce((sum, i) => sum + i.unit_price * i.qty, 0)
-                            .toFixed(2)}
-                        </span>
-                      </div>
+                      {/* Total Consumido na Mesa e Pagamento PIX */}
+                      {(() => {
+                        const currentTableNum = formatTableNumber(clientSelectedTable)
+                        const mesaItems = tableOrderItems.filter(
+                          (i) => formatTableNumber(i.table_number) === currentTableNum && !i.paid
+                        )
+                        const totalMesa = mesaItems.reduce((sum, i) => sum + i.unit_price * i.qty, 0)
+
+                        const guestClean = (clientGuestName || '').trim().toLowerCase()
+                        const myItems = guestClean
+                          ? mesaItems.filter((i) => (i.guest_name || '').trim().toLowerCase() === guestClean)
+                          : []
+                        const myTotal = myItems.reduce((sum, i) => sum + i.unit_price * i.qty, 0)
+
+                        return (
+                          <div className="pt-3 border-t border-slate-800 space-y-3">
+                            <div className="flex justify-between items-center text-sm font-bold">
+                              <span className="text-slate-300">Total Aberto na Mesa:</span>
+                              <span className="text-amber-400 text-base font-extrabold">
+                                R$ {totalMesa.toFixed(2)}
+                              </span>
+                            </div>
+
+                            {guestClean && myTotal > 0 && myTotal < totalMesa && (
+                              <div className="flex justify-between items-center text-xs text-slate-300 bg-slate-950/70 p-2.5 rounded-xl border border-slate-800">
+                                <span className="flex items-center gap-1.5">
+                                  <span>👤 Sua parte</span>
+                                  <strong className="text-white">({clientGuestName}):</strong>
+                                </span>
+                                <span className="font-bold text-emerald-400 text-sm">
+                                  R$ {myTotal.toFixed(2)}
+                                </span>
+                              </div>
+                            )}
+
+                            {totalMesa > 0 && (
+                              <div className="space-y-2 pt-1">
+                                {guestClean && myTotal > 0 && myTotal < totalMesa && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPixModal({
+                                        isOpen: true,
+                                        title: `Pagamento PIX • Mesa ${currentTableNum} (${clientGuestName})`,
+                                        amount: myTotal,
+                                        tableNumber: currentTableNum,
+                                        txid: `MESA${currentTableNum}`,
+                                        isDelivery: false,
+                                        guestName: clientGuestName,
+                                      })
+                                    }}
+                                    className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
+                                  >
+                                    <QrCode className="w-4 h-4" />
+                                    <span>Pagar Minha Parte (R$ {myTotal.toFixed(2)}) via PIX</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPixModal({
+                                      isOpen: true,
+                                      title: `Pagamento PIX Total • Mesa ${currentTableNum}`,
+                                      amount: totalMesa,
+                                      tableNumber: currentTableNum,
+                                      txid: `MESA${currentTableNum}`,
+                                      isDelivery: false,
+                                      guestName: clientGuestName,
+                                    })
+                                  }}
+                                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
+                                >
+                                  <QrCode className="w-4 h-4" />
+                                  <span>Pagar Conta Total (R$ {totalMesa.toFixed(2)}) via PIX</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleCallWaiter(currentTableNum, 'Pedir a Conta')}
+                                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                                >
+                                  <Bell className="w-3.5 h-3.5 text-rose-400" />
+                                  <span>Pedir a Conta ao Garçom</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
                   </div>
                 )}
@@ -2249,12 +2456,51 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-                <span className="text-xs text-slate-400 block">Taxa de Entrega Base</span>
-                <div className="text-lg font-bold text-amber-400">
-                  R$ {(store.base_delivery_fee || 5.0).toFixed(2)}
+              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400 block">Chave PIX da Loja</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPixKey(store.pix_key || '73999999999')
+                        setShowPixKeyInput(!showPixKeyInput)
+                      }}
+                      className="text-[11px] text-amber-400 hover:text-amber-300 font-semibold cursor-pointer"
+                    >
+                      {showPixKeyInput ? 'Cancelar' : 'Alterar Chave'}
+                    </button>
+                  </div>
+
+                  {!showPixKeyInput ? (
+                    <div className="mt-1">
+                      <div className="text-lg font-bold text-amber-400 font-mono truncate">
+                        {store.pix_key || '73999999999'}
+                      </div>
+                      <span className="text-[11px] text-slate-500 block mt-0.5">
+                        Taxa Base: R$ {(store.base_delivery_fee || 5.0).toFixed(2)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      <input
+                        type="text"
+                        value={editingPixKey}
+                        onChange={(e) => setEditingPixKey(e.target.value)}
+                        placeholder="Chave Celular, CNPJ, CPF ou E-mail"
+                        className="w-full bg-slate-950 border border-amber-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSavePixKey(editingPixKey)}
+                        disabled={isSavingPixKey}
+                        className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSavingPixKey ? 'Salvando...' : 'Salvar no Supabase'}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <span className="text-[11px] text-slate-500">Chave PIX: {store.pix_key || '73999999999'}</span>
               </div>
 
               <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
@@ -2365,13 +2611,32 @@ export default function App() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => handleCloseTableBill(tableNumClean)}
-                            className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow"
+                            className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow cursor-pointer"
                           >
-                            Receber & Liberar Mesa
+                            Receber & Liberar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPixModal({
+                                isOpen: true,
+                                title: `Cobrança PIX • Mesa ${tableNumClean}`,
+                                amount: total,
+                                tableNumber: tableNumClean,
+                                txid: `MESA${tableNumClean}`,
+                                isDelivery: false,
+                                guestName: '',
+                              })
+                            }}
+                            className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                            title="Gerar QR Code Pix para cobrança no caixa"
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
+                            <span>PIX</span>
                           </button>
                           <button
                             onClick={() => handleRejectTableTrote(tableNumClean)}
-                            className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1"
+                            className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
                             title="Recusar trote / Cancelar sem cobrar"
                           >
                             <X className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -2409,7 +2674,7 @@ export default function App() {
                       {log.can_reopen && (
                         <button
                           onClick={() => handleReopenTableFromHistory(log)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5"
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           Reabrir Mesa
@@ -2418,6 +2683,101 @@ export default function App() {
                     </div>
                   ))
                 )}
+              </div>
+            </div>
+
+            {/* Linha 5: Gerador de Plaquinhas QR Code das Mesas (Acrílico / Display de Salão) */}
+            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-white text-base flex items-center gap-2">
+                    <QrCode className="w-5 h-5 text-amber-400" />
+                    Gerador de Plaquinhas QR Code das Mesas (Displays de Salão)
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    QR Codes reais apontando para o link direto de cada mesa ({typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=XX). Copie o link ou imprima para colocar nos displays de acrílico.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-2 self-start sm:self-auto transition-all shadow-sm cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir Plaquinhas</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                {tables.map((t) => {
+                  const numClean = formatTableNumber(t.table_number)
+                  const tableUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=${numClean}`
+                  return (
+                    <div
+                      key={numClean}
+                      className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center text-center space-y-3 relative group hover:border-amber-500/40 transition-all shadow-lg"
+                    >
+                      {/* Topo da Plaquinha */}
+                      <div className="space-y-0.5">
+                        <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block truncate max-w-[160px]">
+                          {store.name || 'Point da Praça'}
+                        </span>
+                        <span className="text-[11px] text-slate-400 block font-medium">
+                          Cardápio & Comanda
+                        </span>
+                      </div>
+
+                      {/* Destaque do Número da Mesa */}
+                      <div className="w-full py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
+                        <span className="text-sm font-black text-amber-400 tracking-wider">
+                          MESA {numClean}
+                        </span>
+                      </div>
+
+                      {/* QR Code SVG Real escaneável com celular */}
+                      <div className="p-2.5 bg-white rounded-xl shadow-md border border-slate-200">
+                        <QRCodeSVG
+                          value={tableUrl}
+                          size={130}
+                          level="M"
+                          includeMargin={false}
+                        />
+                      </div>
+
+                      {/* Instruções */}
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        Aponte a câmera do celular para abrir o cardápio
+                      </p>
+
+                      {/* Ações: Copiar Link e Abrir Link */}
+                      <div className="w-full pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                              navigator.clipboard.writeText(tableUrl)
+                              notify(`📋 Link da Mesa ${numClean} copiado!`)
+                            }
+                          }}
+                          className="flex-1 py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                          title="Copiar link direto da mesa para compartilhar ou testar"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Copiar Link</span>
+                        </button>
+                        <a
+                          href={tableUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white transition-all cursor-pointer"
+                          title="Abrir mesa em nova aba"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                        </a>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           </div>
@@ -2654,6 +3014,137 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL DE PAGAMENTO PIX REAL (BR CODE BANCO CENTRAL / EMV)             */}
+      {/* ===================================================================== */}
+      {pixModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl relative">
+            <button
+              onClick={() => {
+                setPixModal({ ...pixModal, isOpen: false })
+                setCopiedPix(false)
+              }}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="text-center space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold mb-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Pagamento Instantâneo via PIX</span>
+              </div>
+              <h3 className="text-lg font-extrabold text-white">
+                {pixModal.title || 'Pagamento via PIX'}
+              </h3>
+              <p className="text-xs text-slate-400">
+                Escaneie o QR Code no app do seu banco ou use o Copia e Cola
+              </p>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+              <span className="text-xs text-slate-400 block mb-0.5">Valor a Pagar:</span>
+              <div className="text-2xl font-black text-amber-400 tracking-tight">
+                R$ {Number(pixModal.amount || 0).toFixed(2)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-center gap-2">
+                <span>Recebedor: <strong className="text-slate-300">{store.name}</strong></span>
+                <span>&bull;</span>
+                <span>Chave: <strong className="text-slate-300 font-mono">{store.pix_key || '73999999999'}</strong></span>
+              </div>
+            </div>
+
+            {(() => {
+              const payload = generatePixPayload({
+                pixKey: store.pix_key || '73999999999',
+                merchantName: store.name || 'Point da Praca',
+                merchantCity: store.city || 'Itororo',
+                amount: pixModal.amount,
+                txid: pixModal.txid || (pixModal.tableNumber ? `MESA${pixModal.tableNumber}` : 'PEDEAQUI'),
+              })
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex justify-center">
+                    <div className="p-3 bg-white rounded-2xl shadow-xl border-4 border-emerald-500/20">
+                      <QRCodeSVG
+                        value={payload}
+                        size={185}
+                        level="M"
+                        includeMargin={false}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-400">
+                      <span className="font-semibold text-slate-300">Código Pix Copia e Cola:</span>
+                      <span className="text-[10px] text-slate-500">Padrão BR Code EMV</span>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[10px] text-slate-400 break-all max-h-16 overflow-y-auto select-all">
+                      {payload}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                          navigator.clipboard.writeText(payload)
+                          setCopiedPix(true)
+                          notify('📋 Código Pix Copia e Cola copiado com sucesso!')
+                          setTimeout(() => setCopiedPix(false), 3000)
+                        }
+                      }}
+                      className={`w-full py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${
+                        copiedPix
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      }`}
+                    >
+                      {copiedPix ? (
+                        <>
+                          <Check className="w-4 h-4 stroke-[3]" />
+                          <span>Código Copiado com Sucesso!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4 stroke-[2.5]" />
+                          <span>Copiar Código Pix Copia e Cola</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const amountFormatted = Number(pixModal.amount || 0).toFixed(2)
+                      if (pixModal.tableNumber) {
+                        const tableNum = formatTableNumber(pixModal.tableNumber)
+                        const reason = `Pagamento via PIX realizado (R$ ${amountFormatted})! ${pixModal.guestName ? `[${pixModal.guestName}]` : ''}`
+                        await handleCallWaiter(tableNum, reason)
+                        notify(`✅ Pagamento Pix avisado com sucesso para a Mesa ${tableNum}! O garçom e o caixa foram notificados.`)
+                      } else if (pixModal.isDelivery) {
+                        notify(`✅ Pagamento Pix (R$ ${amountFormatted}) informado para o seu delivery!`)
+                      } else {
+                        notify(`✅ Pagamento Pix de R$ ${amountFormatted} registrado com sucesso!`)
+                      }
+                      setPixModal({ ...pixModal, isOpen: false })
+                      setCopiedPix(false)
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <CheckCircle className="w-4 h-4 text-emerald-400" />
+                    <span>Já fiz o Pix (Avisar Caixa / Garçom)</span>
+                  </button>
+                </div>
+              )
+            })()}
           </div>
         </div>
       )}
