@@ -29,7 +29,13 @@ import {
   Copy,
   ExternalLink,
   Printer,
-  Sparkles
+  Sparkles,
+  Settings,
+  MapPin,
+  Save,
+  MessageCircle,
+  Bike,
+  Power
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { supabase, supabaseUrl } from './lib/supabase'
@@ -76,7 +82,54 @@ function removeAccents(str) {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
+}
+
+// Formata número de WhatsApp brasileiro garantindo prefixo DDI 55 (ex: 5573999887766)
+function formatWhatsAppPhoneBr(rawPhone) {
+  const digits = String(rawPhone || '').replace(/\D/g, '')
+  if (!digits) return ''
+  const withoutLeadingZero = digits.startsWith('0') ? digits.slice(1) : digits
+  if (withoutLeadingZero.startsWith('55') && withoutLeadingZero.length >= 12) {
+    return withoutLeadingZero
+  }
+  return `55${withoutLeadingZero}`
+}
+
+// Monta link oficial https://wa.me/55... com ficha pronta de entrega para o motoqueiro
+function buildMotoboyWhatsAppUrl(del, storeObj) {
+  const phoneBr = formatWhatsAppPhoneBr(storeObj?.motoboy_whatsapp)
+  const paymentLabel =
+    del.payment_method === 'PIX_APP'
+      ? 'PIX Online (Conferir Pagamento)'
+      : del.payment_method === 'CARTAO_ENTREGA'
+      ? 'Cartão na Entrega (Levar Maquininha)'
+      : del.payment_method === 'DINHEIRO'
+      ? `Dinheiro na Entrega${del.change_for ? ` (Troco p/ R$ ${del.change_for})` : ''}`
+      : del.payment_method || 'A Combinar'
+
+  const lines = [
+    `🛵 *FICHA DE ENTREGA - ${(storeObj?.name || 'PEDE AQUI').toUpperCase()}*`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `👤 *Cliente:* ${del.customer_name || 'Cliente'}`,
+    `📞 *Telefone:* ${del.phone || 'Não informado'}`,
+    `📍 *Bairro:* ${del.neighborhood || 'Centro'}`,
+    `🏠 *Endereço:* ${del.address || 'Balcão / Retirada'}`,
+    del.reference_point ? `🧭 *Referência:* ${del.reference_point}` : null,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    `🍔 *Itens:* ${del.items_summary || ''}`,
+    `🚚 *Taxa Entrega:* R$ ${Number(del.delivery_fee || 0).toFixed(2)}`,
+    `💰 *TOTAL:* *R$ ${Number(del.total || 0).toFixed(2)}*`,
+    `💳 *Pagamento:* ${paymentLabel}`,
+    `📌 *Situação:* ${del.paid ? '✅ PAGO VIA PIX' : '⚠️ COBRAR NA ENTREGA'}`,
+  ].filter(Boolean)
+
+  const encodedText = encodeURIComponent(lines.join('\n'))
+  return phoneBr
+    ? `https://wa.me/${phoneBr}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`
 }
 
 // Gerador Real de Pix Copia e Cola (BR Code EMV / BCB Standard)
@@ -138,6 +191,15 @@ const getInitialUrlParams = () => {
 
 const INITIAL_URL = getInitialUrlParams()
 
+// Zonas / Bairros de entrega padrão de fallback (sincronizados com stores.delivery_zones)
+const DEFAULT_DELIVERY_ZONES = [
+  { id: 'centro', name: 'Centro / Praça Coronel João Borges', fee: 5.0, eta: '20-30 min' },
+  { id: 'urbis', name: 'Bairro Urbis / Caixa D Água', fee: 5.0, eta: '25-35 min' },
+  { id: 'loteamento', name: 'Loteamento / Vila Operária', fee: 5.0, eta: '25-35 min' },
+  { id: 'bandeira', name: 'Distrito de Bandeira do Colônia', fee: 12.0, eta: '40-55 min' },
+  { id: 'riodomeio', name: 'Distrito de Rio do Meio', fee: 15.0, eta: '45-60 min' },
+]
+
 // Dados iniciais de fallback para garantir funcionamento imediato
 const INITIAL_STORE = {
   id: STORE_UUID,
@@ -149,6 +211,8 @@ const INITIAL_STORE = {
   delivery_time: '25-35 min',
   base_delivery_fee: 5.0,
   pix_key: '73999999999',
+  motoboy_whatsapp: '',
+  delivery_zones: DEFAULT_DELIVERY_ZONES,
   is_open: true,
 }
 
@@ -341,7 +405,8 @@ export default function App() {
     name: '',
     phone: '',
     mode: 'ENTREGA',
-    neighborhood: 'Centro',
+    zone_id: 'centro',
+    neighborhood: 'Centro / Praça Coronel João Borges',
     address: '',
     reference_point: '',
     payment_method: 'PIX_APP',
@@ -381,9 +446,16 @@ export default function App() {
     guestName: '',
   })
   const [copiedPix, setCopiedPix] = useState(false)
-  const [showPixKeyInput, setShowPixKeyInput] = useState(false)
-  const [editingPixKey, setEditingPixKey] = useState('')
-  const [isSavingPixKey, setIsSavingPixKey] = useState(false)
+
+  // Sub-aba de Caixa & Gestão ('gestao' | 'caixa' | 'todos') e rascunhos de Auto-Gestão da Loja
+  const [gestaoSubTab, setGestaoSubTab] = useState('gestao')
+  const [settingsDraft, setSettingsDraft] = useState({
+    pix_key: null,
+    motoboy_whatsapp: null,
+  })
+  const [isSavingStoreSettings, setIsSavingStoreSettings] = useState(false)
+  const [zonesDraft, setZonesDraft] = useState(null)
+  const [isSavingZones, setIsSavingZones] = useState(false)
 
   // Toast temporário de notificação (suporte a sucesso e erro visual)
   const notify = (msg, isError = false) => {
@@ -611,12 +683,44 @@ export default function App() {
   }, [fetchAllData])
 
   // ==========================================================================
+  // ZONAS DE ENTREGA POR BAIRRO (CONECTADAS A STORES.DELIVERY_ZONES)
+  // ==========================================================================
+  const storeDeliveryZones = useMemo(() => {
+    if (Array.isArray(store.delivery_zones) && store.delivery_zones.length > 0) {
+      return store.delivery_zones
+    }
+    return DEFAULT_DELIVERY_ZONES
+  }, [store.delivery_zones])
+
+  const selectedDeliveryZone = useMemo(() => {
+    const byId = storeDeliveryZones.find((z) => z.id === deliveryForm.zone_id)
+    if (byId) return byId
+    const byName = storeDeliveryZones.find(
+      (z) => (z.name || '').toLowerCase() === (deliveryForm.neighborhood || '').toLowerCase()
+    )
+    return byName || storeDeliveryZones[0] || DEFAULT_DELIVERY_ZONES[0]
+  }, [storeDeliveryZones, deliveryForm.zone_id, deliveryForm.neighborhood])
+
+  const currentDeliveryFee = (() => {
+    if (deliveryForm.mode !== 'ENTREGA') return 0
+    const parsed = Number(selectedDeliveryZone?.fee)
+    if (!isNaN(parsed) && parsed >= 0) return parsed
+    return Number(store.base_delivery_fee ?? 5.0)
+  })()
+
+  const displayedZonesForEditor = zonesDraft !== null ? zonesDraft : storeDeliveryZones
+
+  // ==========================================================================
   // AÇÕES E MUTAÇÕES CONECTADAS AO SUPABASE
   // ==========================================================================
 
   // Adicionar ao Carrinho (Delivery)
   const handleAddToCart = () => {
     if (!selectedProductForModal) return
+    if (!store.is_open) {
+      notify('🔴 A loja está fechada no momento! Novos pedidos de delivery estão bloqueados.', true)
+      return
+    }
     const cartItem = {
       id: `${Date.now()}-${Math.random()}`,
       product: selectedProductForModal,
@@ -635,6 +739,10 @@ export default function App() {
   // Finalizar Pedido de Delivery
   const handleCheckoutDelivery = async (e) => {
     e.preventDefault()
+    if (!store.is_open) {
+      notify('🔴 A loja está fechada no momento! Não estamos recebendo novos pedidos de delivery.', true)
+      return
+    }
     if (cart.length === 0) {
       notify('Seu carrinho está vazio!', true)
       return
@@ -643,10 +751,18 @@ export default function App() {
       notify('Preencha seu nome para o pedido!', true)
       return
     }
+    if (deliveryForm.mode === 'ENTREGA' && !deliveryForm.address.trim()) {
+      notify('Preencha seu endereço (rua e número) para a entrega!', true)
+      return
+    }
 
     const subtotal = cart.reduce((sum, item) => sum + item.subtotal, 0)
-    const fee = deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0
+    const fee = currentDeliveryFee
     const total = subtotal + fee
+    const chosenNeighborhood =
+      deliveryForm.mode === 'ENTREGA'
+        ? selectedDeliveryZone?.name || deliveryForm.neighborhood || 'Centro'
+        : 'Retirada no Balcão'
     const summary = cart.map((i) => `${i.qty}x ${i.product.name}${i.meat_point ? ` (${i.meat_point})` : ''}`).join(', ')
 
     // UUID real da loja cadastrada no Supabase
@@ -657,8 +773,8 @@ export default function App() {
       customer_name: deliveryForm.name,
       phone: deliveryForm.phone || '(73) 99999-0000',
       mode: deliveryForm.mode,
-      neighborhood: deliveryForm.neighborhood,
-      address: deliveryForm.address || 'Balcão / Retirada',
+      neighborhood: chosenNeighborhood,
+      address: deliveryForm.mode === 'ENTREGA' ? deliveryForm.address : 'Balcão / Retirada',
       reference_point: deliveryForm.reference_point || '',
       items_summary: summary,
       subtotal,
@@ -666,7 +782,7 @@ export default function App() {
       total,
       payment_method: deliveryForm.payment_method,
       paid: deliveryForm.payment_method === 'PIX_APP',
-      change_for: deliveryForm.change_for || '',
+      change_for: deliveryForm.payment_method === 'DINHEIRO' ? deliveryForm.change_for || '' : '',
       status: 'EM_PREPARO',
       motoboy_name: '',
     }
@@ -1291,14 +1407,19 @@ export default function App() {
     }
   }
 
-  // Alternar Loja Aberta/Fechada (Gestão)
+  // Alternar Loja Aberta/Fechada (Gestão -> stores.is_open)
   const handleToggleStoreOpen = async () => {
     const nextStatus = !store.is_open
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
     setStore((prev) => ({ ...prev, is_open: nextStatus }))
-    notify(`Loja agora está: ${nextStatus ? 'ABERTA' : 'FECHADA'}`)
+    notify(
+      nextStatus
+        ? '🟢 Loja ABERTA para pedidos! Clientes já podem fazer pedidos de Delivery.'
+        : '🔴 Loja FECHADA no momento! Novos pedidos de Delivery foram bloqueados.'
+    )
 
     try {
-      const { error } = await supabase.from('stores').update({ is_open: nextStatus }).eq('id', store.id)
+      const { error } = await supabase.from('stores').update({ is_open: nextStatus }).eq('id', storeId)
       if (error) {
         console.error('Erro ao atualizar status da loja no Supabase:', error)
         notify(`Erro no Supabase ao atualizar status da loja: ${error.message}`, true)
@@ -1309,32 +1430,128 @@ export default function App() {
     }
   }
 
-  // Atualizar/Salvar Chave PIX da Loja (Gestão / Caixa)
-  const handleSavePixKey = async (newKey) => {
-    const cleanKey = String(newKey || '').trim()
-    if (!cleanKey) {
-      notify('Por favor, informe uma chave PIX válida!', true)
-      return
-    }
-    setIsSavingPixKey(true)
+  // Salvar Configurações Gerais da Loja & Pagamentos (is_open, pix_key, motoboy_whatsapp na tabela stores)
+  const handleSaveStoreSettings = async (e) => {
+    if (e && e.preventDefault) e.preventDefault()
     const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
-    setStore((prev) => ({ ...prev, pix_key: cleanKey }))
-    notify('Chave PIX atualizada com sucesso!')
+    const nextPixKey = String(
+      settingsDraft.pix_key !== null ? settingsDraft.pix_key : store.pix_key || ''
+    ).trim()
+    const nextMotoboy = String(
+      settingsDraft.motoboy_whatsapp !== null ? settingsDraft.motoboy_whatsapp : store.motoboy_whatsapp || ''
+    ).trim()
+
+    setIsSavingStoreSettings(true)
+    setStore((prev) => ({
+      ...prev,
+      pix_key: nextPixKey,
+      motoboy_whatsapp: nextMotoboy,
+    }))
+
     try {
       const { error } = await supabase
         .from('stores')
-        .update({ pix_key: cleanKey })
+        .update({
+          is_open: Boolean(store.is_open),
+          pix_key: nextPixKey || null,
+          motoboy_whatsapp: nextMotoboy,
+        })
         .eq('id', storeId)
+
       if (error) {
-        console.error('Erro ao salvar chave PIX no Supabase:', error)
-        notify(`Erro ao sincronizar chave PIX no Supabase: ${error.message}`, true)
+        console.error('Erro ao salvar configurações da loja no Supabase:', error)
+        notify(`Erro no Supabase ao salvar configurações: ${error.message}`, true)
+      } else {
+        setSettingsDraft({ pix_key: null, motoboy_whatsapp: null })
+        notify('✅ Configurações da loja, Chave Pix e WhatsApp do Motoqueiro salvos no Supabase!')
       }
     } catch (err) {
-      console.error('Erro de conexão ao salvar chave PIX:', err)
-      notify(`Erro de conexão ao salvar chave PIX: ${err.message}`, true)
+      console.error('Erro de conexão ao salvar configurações da loja:', err)
+      notify(`Erro de conexão ao salvar configurações: ${err.message}`, true)
     } finally {
-      setIsSavingPixKey(false)
-      setShowPixKeyInput(false)
+      setIsSavingStoreSettings(false)
+    }
+  }
+
+  // Editar campo de um bairro no Editor de Taxas de Entrega
+  const handleZoneFieldChange = (zoneId, field, rawValue) => {
+    setZonesDraft((prev) => {
+      const base = prev !== null ? prev : storeDeliveryZones
+      return base.map((z) => (z.id === zoneId ? { ...z, [field]: rawValue } : z))
+    })
+  }
+
+  // Adicionar novo bairro à lista de delivery_zones
+  const handleAddDeliveryZone = () => {
+    setZonesDraft((prev) => {
+      const base = prev !== null ? prev : storeDeliveryZones
+      const newZone = {
+        id: `bairro-${Date.now()}`,
+        name: `Novo Bairro ${base.length + 1}`,
+        fee: 6.0,
+        eta: '25-35 min',
+      }
+      return [...base, newZone]
+    })
+  }
+
+  // Remover bairro da lista de delivery_zones
+  const handleRemoveDeliveryZone = (zoneId) => {
+    setZonesDraft((prev) => {
+      const base = prev !== null ? prev : storeDeliveryZones
+      if (base.length <= 1) {
+        notify('Mantenha pelo menos 1 bairro de entrega cadastrado!', true)
+        return base
+      }
+      return base.filter((z) => z.id !== zoneId)
+    })
+  }
+
+  // Salvar delivery_zones na tabela stores do Supabase
+  const handleSaveDeliveryZones = async () => {
+    const storeId = store?.id && store.id.length === 36 ? store.id : STORE_UUID
+    const rawList = zonesDraft !== null ? zonesDraft : storeDeliveryZones
+
+    const normalizedZones = rawList.map((z, idx) => {
+      const parsedFee = parseFloat(String(z.fee ?? 0).replace(',', '.'))
+      return {
+        id: String(z.id || `bairro-${idx + 1}`).trim(),
+        name: String(z.name || `Bairro ${idx + 1}`).trim() || `Bairro ${idx + 1}`,
+        eta: String(z.eta || '25-35 min').trim() || '25-35 min',
+        fee: isNaN(parsedFee) || parsedFee < 0 ? 0 : Number(parsedFee.toFixed(2)),
+      }
+    })
+
+    const baseFee = normalizedZones[0]?.fee ?? store.base_delivery_fee ?? 5.0
+
+    setIsSavingZones(true)
+    setStore((prev) => ({
+      ...prev,
+      delivery_zones: normalizedZones,
+      base_delivery_fee: baseFee,
+    }))
+
+    try {
+      const { error } = await supabase
+        .from('stores')
+        .update({
+          delivery_zones: normalizedZones,
+          base_delivery_fee: baseFee,
+        })
+        .eq('id', storeId)
+
+      if (error) {
+        console.error('Erro ao salvar taxas de entrega por bairro no Supabase:', error)
+        notify(`Erro no Supabase ao salvar taxas por bairro: ${error.message}`, true)
+      } else {
+        setZonesDraft(null)
+        notify('✅ Taxas de entrega por bairro salvas no Supabase e atualizadas no Checkout!')
+      }
+    } catch (err) {
+      console.error('Erro de conexão ao salvar taxas de entrega:', err)
+      notify(`Erro de conexão ao salvar taxas por bairro: ${err.message}`, true)
+    } finally {
+      setIsSavingZones(false)
     }
   }
 
@@ -1527,6 +1744,28 @@ export default function App() {
         {/* ----------------------------------------------------------------- */}
         {effectiveView === 'cliente' && (
           <div className="flex flex-col gap-6">
+            {/* Aviso Claro de Estabelecimento Fechado na Visão do Cliente */}
+            {!store.is_open && (
+              <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-start sm:items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-400 shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-white text-sm sm:text-base flex items-center gap-2">
+                      <span>Estabelecimento Fechado no Momento</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] uppercase bg-rose-500 text-white font-bold">
+                        Delivery Pausado
+                      </span>
+                    </h3>
+                    <p className="text-xs text-rose-200/90 mt-0.5 leading-relaxed">
+                      No momento não estamos recebendo novos pedidos de Delivery. Você pode consultar nosso cardápio livremente e voltar assim que abrirmos!
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Seletor Sub-modo: Delivery vs Mesa QR */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-4">
               <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
@@ -1651,18 +1890,31 @@ export default function App() {
                             Estação: <strong className="text-slate-300">{prod.station}</strong>
                           </span>
 
-                          <button
-                            onClick={() => {
-                              setSelectedProductForModal(prod)
-                              setOrderQty(1)
-                              setSelectedMeatPoint('Ao Ponto')
-                              setOrderNotes('')
-                            }}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-transform active:scale-95"
-                          >
-                            <Plus className="w-3.5 h-3.5 stroke-[3]" />
-                            {clientSubMode === 'delivery' ? 'Adicionar' : 'Pedir na Mesa'}
-                          </button>
+                          {clientSubMode === 'delivery' && !store.is_open ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                notify('🔴 A loja está fechada no momento para novos pedidos de delivery!', true)
+                              }
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs opacity-80 cursor-not-allowed"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Loja Fechada</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setSelectedProductForModal(prod)
+                                setOrderQty(1)
+                                setSelectedMeatPoint('Ao Ponto')
+                                setOrderNotes('')
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-transform active:scale-95 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                              {clientSubMode === 'delivery' ? 'Adicionar' : 'Pedir na Mesa'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )
@@ -1724,15 +1976,23 @@ export default function App() {
 
                     {/* Formulário de Entrega */}
                     <form onSubmit={handleCheckoutDelivery} className="space-y-3 pt-3 border-t border-slate-800">
+                      {!store.is_open && (
+                        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                          <span>Loja fechada no momento. Novos pedidos de delivery estão bloqueados.</span>
+                        </div>
+                      )}
+
                       <div>
                         <label className="text-xs text-slate-400 block mb-1">Seu Nome *</label>
                         <input
                           type="text"
                           required
+                          disabled={!store.is_open}
                           value={deliveryForm.name}
                           onChange={(e) => setDeliveryForm({ ...deliveryForm, name: e.target.value })}
                           placeholder="Ex: Gabriel Souza"
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
                         />
                       </div>
 
@@ -1741,18 +2001,20 @@ export default function App() {
                           <label className="text-xs text-slate-400 block mb-1">Telefone / WhatsApp</label>
                           <input
                             type="text"
+                            disabled={!store.is_open}
                             value={deliveryForm.phone}
                             onChange={(e) => setDeliveryForm({ ...deliveryForm, phone: e.target.value })}
                             placeholder="(73) 99999-9999"
-                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
                           />
                         </div>
                         <div>
                           <label className="text-xs text-slate-400 block mb-1">Tipo</label>
                           <select
+                            disabled={!store.is_open}
                             value={deliveryForm.mode}
                             onChange={(e) => setDeliveryForm({ ...deliveryForm, mode: e.target.value })}
-                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
                           >
                             <option value="ENTREGA">Entrega em Casa</option>
                             <option value="RETIRADA">Retirada no Balcão</option>
@@ -1761,17 +2023,85 @@ export default function App() {
                       </div>
 
                       {deliveryForm.mode === 'ENTREGA' && (
-                        <div>
-                          <label className="text-xs text-slate-400 block mb-1">Endereço & Bairro</label>
-                          <input
-                            type="text"
-                            value={deliveryForm.address}
-                            onChange={(e) => setDeliveryForm({ ...deliveryForm, address: e.target.value })}
-                            placeholder="Rua, número e bairro"
-                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none"
-                          />
-                        </div>
+                        <>
+                          <div>
+                            <label className="text-xs text-slate-400 block mb-1">Bairro / Região de Entrega *</label>
+                            <select
+                              disabled={!store.is_open}
+                              value={selectedDeliveryZone?.id || ''}
+                              onChange={(e) => {
+                                const zone = storeDeliveryZones.find((z) => z.id === e.target.value)
+                                setDeliveryForm({
+                                  ...deliveryForm,
+                                  zone_id: e.target.value,
+                                  neighborhood: zone?.name || deliveryForm.neighborhood,
+                                })
+                              }}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                            >
+                              {storeDeliveryZones.map((zone) => (
+                                <option key={zone.id} value={zone.id}>
+                                  {zone.name} — R$ {Number(zone.fee || 0).toFixed(2)} ({zone.eta || '25-35 min'})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-xs text-slate-400 block mb-1">Endereço (Rua e Número) *</label>
+                            <input
+                              type="text"
+                              disabled={!store.is_open}
+                              value={deliveryForm.address}
+                              onChange={(e) => setDeliveryForm({ ...deliveryForm, address: e.target.value })}
+                              placeholder="Ex: Rua Castro Alves, nº 120"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-xs text-slate-400 block mb-1">Ponto de Referência (opcional)</label>
+                            <input
+                              type="text"
+                              disabled={!store.is_open}
+                              value={deliveryForm.reference_point}
+                              onChange={(e) => setDeliveryForm({ ...deliveryForm, reference_point: e.target.value })}
+                              placeholder="Ex: Próximo à Igreja Matriz"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                            />
+                          </div>
+                        </>
                       )}
+
+                      <div className="grid grid-cols-1 gap-2">
+                        <div>
+                          <label className="text-xs text-slate-400 block mb-1">Forma de Pagamento</label>
+                          <select
+                            disabled={!store.is_open}
+                            value={deliveryForm.payment_method}
+                            onChange={(e) => setDeliveryForm({ ...deliveryForm, payment_method: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                          >
+                            <option value="PIX_APP">PIX Online (QR Code / Copia e Cola)</option>
+                            <option value="CARTAO_ENTREGA">Cartão na Entrega (Maquininha)</option>
+                            <option value="DINHEIRO">Dinheiro na Entrega</option>
+                          </select>
+                        </div>
+
+                        {deliveryForm.payment_method === 'DINHEIRO' && (
+                          <div>
+                            <label className="text-xs text-slate-400 block mb-1">Troco para quanto? (R$)</label>
+                            <input
+                              type="text"
+                              disabled={!store.is_open}
+                              value={deliveryForm.change_for}
+                              onChange={(e) => setDeliveryForm({ ...deliveryForm, change_for: e.target.value })}
+                              placeholder="Ex: 50,00 (deixe vazio se não precisar)"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                            />
+                          </div>
+                        )}
+                      </div>
 
                       <div className="pt-2 border-t border-slate-800 space-y-1 text-xs">
                         <div className="flex justify-between text-slate-400">
@@ -1781,10 +2111,11 @@ export default function App() {
                           </span>
                         </div>
                         <div className="flex justify-between text-slate-400">
-                          <span>Taxa de Entrega:</span>
-                          <span>
-                            R${' '}
-                            {(deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0).toFixed(2)}
+                          <span className="truncate pr-2">
+                            Taxa ({deliveryForm.mode === 'ENTREGA' ? selectedDeliveryZone?.name || 'Entrega' : 'Retirada'}):
+                          </span>
+                          <span className="shrink-0 font-semibold text-slate-200">
+                            R$ {currentDeliveryFee.toFixed(2)}
                           </span>
                         </div>
                         <div className="flex justify-between text-base font-bold text-amber-400 pt-1">
@@ -1792,8 +2123,7 @@ export default function App() {
                           <span>
                             R${' '}
                             {(
-                              cart.reduce((sum, item) => sum + item.subtotal, 0) +
-                              (deliveryForm.mode === 'ENTREGA' ? (store.base_delivery_fee || 5.0) : 0)
+                              cart.reduce((sum, item) => sum + item.subtotal, 0) + currentDeliveryFee
                             ).toFixed(2)}
                           </span>
                         </div>
@@ -1801,10 +2131,14 @@ export default function App() {
 
                       <button
                         type="submit"
-                        disabled={cart.length === 0}
-                        className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50"
+                        disabled={cart.length === 0 || !store.is_open}
+                        className={`w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${
+                          !store.is_open
+                            ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
+                            : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 cursor-pointer'
+                        }`}
                       >
-                        Confirmar e Enviar Pedido
+                        {!store.is_open ? 'Loja Fechada no Momento' : 'Confirmar e Enviar Pedido'}
                       </button>
                     </form>
                   </div>
@@ -2409,20 +2743,34 @@ export default function App() {
                             Cliente: {del.customer_name}
                           </span>
                           <span className="text-xs text-slate-400 font-mono">
-                            R$ {del.total.toFixed(2)}
+                            R$ {Number(del.total || 0).toFixed(2)}
                           </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1">
+                          {del.neighborhood || 'Centro'} &bull; {del.address || 'Retirada'}
                         </div>
                         <p className="text-xs text-amber-300 mt-2 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/80">
                           {del.items_summary}
                         </p>
                       </div>
 
-                      <button
-                        onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
-                        className="py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
-                      >
-                        Pronto &bull; Marcar Saiu para Entrega
-                      </button>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <a
+                          href={buildMotoboyWhatsAppUrl(del, store)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-1.5 transition-all"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Chamar Motoqueiro no Zap</span>
+                        </a>
+                        <button
+                          onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
+                          className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                        >
+                          Pronto &bull; Marcar Saiu para Entrega
+                        </button>
+                      </div>
                     </div>
                   ))}
               </div>
@@ -2431,263 +2779,621 @@ export default function App() {
         )}
 
         {/* ----------------------------------------------------------------- */}
-        {/* VISÃO 4: CAIXA & GESTÃO (ADMIN / FECHAMENTO / RLS / LOGS)         */}
+        {/* VISÃO 4: CAIXA & GESTÃO (AUTO-GESTÃO LOJA / TAXAS / CAIXA / QR)    */}
         {/* ----------------------------------------------------------------- */}
         {effectiveView === 'gestao' && (
           <div className="space-y-6">
-            {/* Linha 1: Controles da Loja e Status */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-                <div>
-                  <span className="text-xs text-slate-400 block">Status da Loja</span>
-                  <div className="text-lg font-bold text-white">
-                    {store.is_open ? 'Aberta para Pedidos' : 'Fechada no Momento'}
-                  </div>
-                </div>
+            {/* Barra de Sub-Abas: Gestão da Loja vs Caixa & Despacho */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-2xl bg-slate-900/90 border border-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={handleToggleStoreOpen}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                    store.is_open
-                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
-                      : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
+                  type="button"
+                  onClick={() => setGestaoSubTab('gestao')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    gestaoSubTab === 'gestao'
+                      ? 'bg-amber-500 text-slate-950 shadow-md'
+                      : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  {store.is_open ? 'Fechar Loja' : 'Abrir Loja'}
+                  <Settings className="w-4 h-4" />
+                  <span>Gestão (Loja, Pix & Taxas)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setGestaoSubTab('caixa')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+                    gestaoSubTab === 'caixa'
+                      ? 'bg-amber-500 text-slate-950 shadow-md'
+                      : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <DollarSign className="w-4 h-4" />
+                  <span>Caixa & Despacho Delivery</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setGestaoSubTab('todos')}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    gestaoSubTab === 'todos'
+                      ? 'bg-slate-800 text-amber-400 border border-amber-500/40'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>Visão Completa</span>
                 </button>
               </div>
 
-              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400 block">Chave PIX da Loja</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingPixKey(store.pix_key || '73999999999')
-                        setShowPixKeyInput(!showPixKeyInput)
-                      }}
-                      className="text-[11px] text-amber-400 hover:text-amber-300 font-semibold cursor-pointer"
-                    >
-                      {showPixKeyInput ? 'Cancelar' : 'Alterar Chave'}
-                    </button>
-                  </div>
-
-                  {!showPixKeyInput ? (
-                    <div className="mt-1">
-                      <div className="text-lg font-bold text-amber-400 font-mono truncate">
-                        {store.pix_key || '73999999999'}
-                      </div>
-                      <span className="text-[11px] text-slate-500 block mt-0.5">
-                        Taxa Base: R$ {(store.base_delivery_fee || 5.0).toFixed(2)}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="mt-2 space-y-2">
-                      <input
-                        type="text"
-                        value={editingPixKey}
-                        onChange={(e) => setEditingPixKey(e.target.value)}
-                        placeholder="Chave Celular, CNPJ, CPF ou E-mail"
-                        className="w-full bg-slate-950 border border-amber-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleSavePixKey(editingPixKey)}
-                        disabled={isSavingPixKey}
-                        className="w-full py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-all disabled:opacity-50 cursor-pointer"
-                      >
-                        {isSavingPixKey ? 'Salvando...' : 'Salvar no Supabase'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800">
-                <span className="text-xs text-slate-400 block">Endpoint Supabase</span>
-                <div className="text-xs font-mono text-amber-400 truncate mt-1">
+              <div className="flex items-center gap-3 text-xs">
+                <span
+                  className={`px-3 py-1 rounded-full font-bold border ${
+                    store.is_open
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                      : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                  }`}
+                >
+                  {store.is_open ? '🟢 Aberta para Pedidos' : '🔴 Fechada no Momento'}
+                </span>
+                <span className="hidden lg:inline text-[11px] text-slate-500 font-mono truncate max-w-[220px]">
                   {supabaseUrl}
-                </div>
-                <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
-                  7 tabelas sincronizadas via Realtime
                 </span>
               </div>
             </div>
 
-            {/* Linha 2: Gestão de Ingredientes em Falta (Gera aviso vermelho) */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-white text-base flex items-center gap-2">
-                    <AlertTriangle className="w-5 h-5 text-rose-400" />
-                    Ingredientes em Falta (Gera Aviso Vermelho no Cardápio)
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Qualquer ingrediente listado aqui desativa ou alerta os produtos correspondentes instantaneamente.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Nome do ingrediente em falta (ex: Bacon Crocante, Pão Australiano)"
-                  value={newMissingInput}
-                  onChange={(e) => setNewMissingInput(e.target.value)}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white focus:border-amber-500 outline-none"
-                />
-                <button
-                  onClick={handleAddMissingIngredient}
-                  className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs flex items-center gap-1.5"
+            {/* =============================================================== */}
+            {/* ABA GESTÃO: AUTO-GESTÃO REAL DO COMERCIANTE (TABELA STORES)     */}
+            {/* =============================================================== */}
+            {(gestaoSubTab === 'gestao' || gestaoSubTab === 'todos') && (
+              <div className="space-y-6">
+                {/* 1. Configurações da Loja & Pagamentos */}
+                <form
+                  onSubmit={handleSaveStoreSettings}
+                  className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-5"
                 >
-                  <Plus className="w-4 h-4 stroke-[3]" />
-                  Adicionar Falta
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2 pt-2">
-                {missingIngredients.length === 0 ? (
-                  <span className="text-xs text-slate-500">Nenhum ingrediente em falta registrado.</span>
-                ) : (
-                  missingIngredients.map((ing) => (
-                    <div
-                      key={ing}
-                      className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-semibold"
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                    <div>
+                      <h3 className="font-bold text-white text-base flex items-center gap-2">
+                        <Settings className="w-5 h-5 text-amber-400" />
+                        Configurações da Loja & Pagamentos (Tabela stores)
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Edite e salve diretamente no Supabase o status de funcionamento, sua chave Pix oficial e o WhatsApp do motoqueiro fixo.
+                      </p>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isSavingStoreSettings}
+                      className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-2 self-start sm:self-auto shadow-md transition-all disabled:opacity-50 cursor-pointer"
                     >
-                      <span>{ing}</span>
+                      <Save className="w-4 h-4" />
+                      <span>{isSavingStoreSettings ? 'Salvando no Supabase...' : 'Salvar Configurações'}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* Campo 1: Status da Loja (is_open) */}
+                    <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-semibold text-slate-400 block">
+                          Status da Loja (is_open)
+                        </span>
+                        <div
+                          className={`text-base font-extrabold mt-1 ${
+                            store.is_open ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {store.is_open ? 'Aberta para Pedidos' : 'Fechada no Momento'}
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                          Quando fechada, exibe aviso claro ao cliente e bloqueia novos pedidos de Delivery.
+                        </p>
+                      </div>
+
                       <button
-                        onClick={() => handleRemoveMissingIngredient(ing)}
-                        className="text-rose-400 hover:text-white"
-                        title="Remover falta e reestabelecer"
+                        type="button"
+                        onClick={handleToggleStoreOpen}
+                        className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                          store.is_open
+                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Power className="w-4 h-4" />
+                        <span>{store.is_open ? 'Fechar Loja Agora' : 'Abrir Loja para Pedidos'}</span>
                       </button>
                     </div>
-                  ))
-                )}
-              </div>
-            </div>
 
-            {/* Linha 3: Fechamento de Mesas do Salão */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-              <h3 className="font-bold text-white text-base flex items-center gap-2">
-                <DollarSign className="w-5 h-5 text-emerald-400" />
-                Fechamento de Conta de Mesas
-              </h3>
+                    {/* Campo 2: Chave Pix Oficial (pix_key) */}
+                    <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-3">
+                      <div className="space-y-2">
+                        <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                          <span>Chave Pix Oficial (pix_key)</span>
+                          <span className="text-[10px] text-amber-400 font-mono">BR Code EMV</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            settingsDraft.pix_key !== null
+                              ? settingsDraft.pix_key
+                              : store.pix_key || ''
+                          }
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({ ...prev, pix_key: e.target.value }))
+                          }
+                          placeholder="Celular, CNPJ, CPF, E-mail ou Aleatória"
+                          className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
+                        />
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                          Ativa no Pix Copia e Cola e QR Code:{' '}
+                          <strong className="text-amber-400 font-mono">
+                            {(settingsDraft.pix_key !== null ? settingsDraft.pix_key : store.pix_key) ||
+                              '73999999999 (Fallback)'}
+                          </strong>
+                        </p>
+                      </div>
+                    </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {tables
-                  .filter((t) => t.status === 'OCUPADA')
-                  .map((t) => {
-                    const tableNumClean = formatTableNumber(t.table_number)
-                    const items = tableOrderItems.filter(
-                      (i) => formatTableNumber(i.table_number) === tableNumClean && !i.paid
-                    )
-                    const total = items.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
-
-                    return (
-                      <div
-                        key={tableNumClean}
-                        className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-white">Mesa {tableNumClean}</span>
-                          <span className="text-base font-extrabold text-amber-400">
-                            R$ {total.toFixed(2)}
+                    {/* Campo 3: WhatsApp do Motoqueiro Fixo (motoboy_whatsapp) */}
+                    <div className="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-3">
+                      <div className="space-y-2">
+                        <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                          <span className="flex items-center gap-1.5">
+                            <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>WhatsApp do Motoqueiro Fixo</span>
                           </span>
-                        </div>
-
-                        <div className="text-xs text-slate-400 space-y-1">
-                          {items.map((i) => (
-                            <div key={i.id} className="flex justify-between">
-                              <span>
-                                {i.qty}x {i.product_name}
-                              </span>
-                              <span>R$ {(i.unit_price * i.qty).toFixed(2)}</span>
-                            </div>
-                          ))}
-                        </div>
-
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleCloseTableBill(tableNumClean)}
-                            className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow cursor-pointer"
-                          >
-                            Receber & Liberar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPixModal({
-                                isOpen: true,
-                                title: `Cobrança PIX • Mesa ${tableNumClean}`,
-                                amount: total,
-                                tableNumber: tableNumClean,
-                                txid: `MESA${tableNumClean}`,
-                                isDelivery: false,
-                                guestName: '',
-                              })
-                            }}
-                            className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
-                            title="Gerar QR Code Pix para cobrança no caixa"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                            <span>PIX</span>
-                          </button>
-                          <button
-                            onClick={() => handleRejectTableTrote(tableNumClean)}
-                            className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
-                            title="Recusar trote / Cancelar sem cobrar"
-                          >
-                            <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                            Trote
-                          </button>
-                        </div>
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            settingsDraft.motoboy_whatsapp !== null
+                              ? settingsDraft.motoboy_whatsapp
+                              : store.motoboy_whatsapp || ''
+                          }
+                          onChange={(e) =>
+                            setSettingsDraft((prev) => ({
+                              ...prev,
+                              motoboy_whatsapp: e.target.value,
+                            }))
+                          }
+                          placeholder="Ex: (73) 99988-7766"
+                          className="w-full bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
+                        />
+                        {(() => {
+                          const previewDigits = formatWhatsAppPhoneBr(
+                            settingsDraft.motoboy_whatsapp !== null
+                              ? settingsDraft.motoboy_whatsapp
+                              : store.motoboy_whatsapp
+                          )
+                          return (
+                            <p className="text-[11px] text-slate-500 leading-relaxed truncate">
+                              {previewDigits ? (
+                                <>
+                                  Destino:{' '}
+                                  <strong className="text-emerald-400 font-mono">
+                                    https://wa.me/{previewDigits}
+                                  </strong>
+                                </>
+                              ) : (
+                                'Quando preenchido, abre https://wa.me/55... direto no chat do motoqueiro.'
+                              )}
+                            </p>
+                          )
+                        })()}
                       </div>
-                    )
-                  })}
-              </div>
-            </div>
+                    </div>
+                  </div>
+                </form>
 
-            {/* Linha 4: Histórico & Auditoria */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-              <h3 className="font-bold text-white text-base">
-                Histórico & Auditoria de Fechamentos (Snapshot p/ Reabertura)
-              </h3>
+                {/* 2. Editor de Taxas de Entrega por Bairro (delivery_zones) */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                    <div>
+                      <h3 className="font-bold text-white text-base flex items-center gap-2">
+                        <MapPin className="w-5 h-5 text-amber-400" />
+                        Editor de Taxas de Entrega por Bairro (delivery_zones)
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Altere o valor da taxa (R$) de cada bairro e salve na tabela stores. O novo valor reflete imediatamente no checkout do Delivery.
+                      </p>
+                    </div>
 
-              <div className="space-y-2">
-                {historyLogs.length === 0 ? (
-                  <div className="text-xs text-slate-500 py-4">Nenhum registro histórico ainda.</div>
-                ) : (
-                  historyLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs flex items-center justify-between gap-4"
-                    >
-                      <div>
-                        <div className="font-semibold text-white">{log.summary}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {new Date(log.created_at).toLocaleString()} &bull; Operador: {log.operator}
-                        </div>
-                      </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddDeliveryZone}
+                        className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Novo Bairro</span>
+                      </button>
 
-                      {log.can_reopen && (
+                      {zonesDraft !== null && (
                         <button
-                          onClick={() => handleReopenTableFromHistory(log)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                          type="button"
+                          onClick={() => setZonesDraft(null)}
+                          className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition-all cursor-pointer"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          Reabrir Mesa
+                          Descartar
                         </button>
                       )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
 
-            {/* Linha 5: Gerador de Plaquinhas QR Code das Mesas (Acrílico / Display de Salão) */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                      <button
+                        type="button"
+                        onClick={handleSaveDeliveryZones}
+                        disabled={isSavingZones}
+                        className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>{isSavingZones ? 'Salvando...' : 'Salvar Taxas no Supabase'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {displayedZonesForEditor.map((zone) => (
+                      <div
+                        key={zone.id}
+                        className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-center"
+                      >
+                        <div className="sm:col-span-6">
+                          <label className="text-[10px] uppercase tracking-wider text-slate-500 block mb-1">
+                            Bairro / Localidade
+                          </label>
+                          <input
+                            type="text"
+                            value={zone.name}
+                            onChange={(e) => handleZoneFieldChange(zone.id, 'name', e.target.value)}
+                            className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg px-3 py-1.5 text-xs text-white font-semibold outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="text-[10px] uppercase tracking-wider text-slate-500 block mb-1">
+                            Tempo Estimado
+                          </label>
+                          <input
+                            type="text"
+                            value={zone.eta || ''}
+                            onChange={(e) => handleZoneFieldChange(zone.id, 'eta', e.target.value)}
+                            placeholder="25-35 min"
+                            className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-lg px-3 py-1.5 text-xs text-slate-300 outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] uppercase tracking-wider text-amber-400 font-bold block mb-1">
+                            Taxa (R$)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.50"
+                            min="0"
+                            value={zone.fee}
+                            onChange={(e) => handleZoneFieldChange(zone.id, 'fee', e.target.value)}
+                            className="w-full bg-slate-900 border border-amber-500/40 focus:border-amber-400 rounded-lg px-3 py-1.5 text-xs text-amber-300 font-bold font-mono outline-none"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-1 flex sm:justify-end pt-2 sm:pt-4">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveDeliveryZone(zone.id)}
+                            className="p-2 rounded-lg bg-slate-900 hover:bg-rose-500/20 text-slate-500 hover:text-rose-400 border border-slate-800 transition-all cursor-pointer"
+                            title="Remover bairro"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 3. Gestão de Ingredientes em Falta (Gera aviso vermelho) */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-bold text-white text-base flex items-center gap-2">
+                        <AlertTriangle className="w-5 h-5 text-rose-400" />
+                        Ingredientes em Falta (Gera Aviso Vermelho no Cardápio)
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Qualquer ingrediente listado aqui desativa ou alerta os produtos correspondentes instantaneamente.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nome do ingrediente em falta (ex: Bacon Crocante, Pão Australiano)"
+                      value={newMissingInput}
+                      onChange={(e) => setNewMissingInput(e.target.value)}
+                      className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-white focus:border-amber-500 outline-none"
+                    />
+                    <button
+                      onClick={handleAddMissingIngredient}
+                      className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4 stroke-[3]" />
+                      Adicionar Falta
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {missingIngredients.length === 0 ? (
+                      <span className="text-xs text-slate-500">Nenhum ingrediente em falta registrado.</span>
+                    ) : (
+                      missingIngredients.map((ing) => (
+                        <div
+                          key={ing}
+                          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-semibold"
+                        >
+                          <span>{ing}</span>
+                          <button
+                            onClick={() => handleRemoveMissingIngredient(ing)}
+                            className="text-rose-400 hover:text-white cursor-pointer"
+                            title="Remover falta e reestabelecer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* =============================================================== */}
+            {/* ABA CAIXA & DESPACHO: MESAS, DELIVERIES (ZAP MOTOQUEIRO) & LOGS */}
+            {/* =============================================================== */}
+            {(gestaoSubTab === 'caixa' || gestaoSubTab === 'todos') && (
+              <div className="space-y-6">
+                {/* Despacho de Deliveries & Botão Chamar Motoqueiro no Zap */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-white text-base flex items-center gap-2">
+                        <Bike className="w-5 h-5 text-amber-400" />
+                        Pedidos Delivery & Despacho de Motoqueiro ({deliveries.length})
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        {store.motoboy_whatsapp ? (
+                          <>
+                            Motoqueiro fixo configurado:{' '}
+                            <strong className="text-emerald-400 font-mono">
+                              https://wa.me/{formatWhatsAppPhoneBr(store.motoboy_whatsapp)}
+                            </strong>
+                          </>
+                        ) : (
+                          'Configure o WhatsApp do Motoqueiro Fixo na aba Gestão para abrir direto na conversa dele.'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {deliveries.length === 0 ? (
+                    <div className="text-xs text-slate-500 py-4">
+                      Nenhum pedido de delivery registrado no momento.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {deliveries.map((del) => (
+                        <div
+                          key={del.id}
+                          className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-white text-sm">
+                                {del.customer_name}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                  del.status === 'ENTREGUE'
+                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    : del.status === 'SAIU_ENTREGA'
+                                    ? 'bg-blue-500/20 text-blue-400'
+                                    : 'bg-amber-500/20 text-amber-400'
+                                }`}
+                              >
+                                {del.status}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-slate-400 space-y-0.5">
+                              <div>
+                                <strong className="text-slate-300">Bairro:</strong> {del.neighborhood || 'Centro'} &bull;{' '}
+                                <strong className="text-slate-300">Taxa:</strong> R$ {Number(del.delivery_fee || 0).toFixed(2)}
+                              </div>
+                              <div>
+                                <strong className="text-slate-300">Endereço:</strong> {del.address || 'Retirada'}
+                                {del.reference_point ? ` (${del.reference_point})` : ''}
+                              </div>
+                              <div>
+                                <strong className="text-slate-300">Pagamento:</strong> {del.payment_method}{' '}
+                                {del.paid ? '• ✅ PAGO' : '• ⚠️ COBRAR'}
+                                {del.change_for ? ` (Troco p/ R$ ${del.change_for})` : ''}
+                              </div>
+                            </div>
+
+                            <p className="text-xs text-amber-300 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                              {del.items_summary}
+                            </p>
+                          </div>
+
+                          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-slate-400">Valor Total:</span>
+                              <span className="text-base font-extrabold text-amber-400">
+                                R$ {Number(del.total || 0).toFixed(2)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                              <a
+                                href={buildMotoboyWhatsAppUrl(del, store)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-1 py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-all"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>Chamar Motoqueiro no Zap</span>
+                              </a>
+
+                              {del.status === 'EM_PREPARO' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
+                                  className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 font-bold text-xs transition-all cursor-pointer"
+                                >
+                                  Saiu p/ Entrega
+                                </button>
+                              )}
+
+                              {del.status === 'SAIU_ENTREGA' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateDeliveryStatus(del.id, 'ENTREGUE')}
+                                  className="px-3 py-2 rounded-lg bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-slate-950 border border-blue-500/40 font-bold text-xs transition-all cursor-pointer"
+                                >
+                                  Concluir
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Fechamento de Mesas do Salão */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <h3 className="font-bold text-white text-base flex items-center gap-2">
+                    <DollarSign className="w-5 h-5 text-emerald-400" />
+                    Fechamento de Conta de Mesas
+                  </h3>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {tables
+                      .filter((t) => t.status === 'OCUPADA')
+                      .map((t) => {
+                        const tableNumClean = formatTableNumber(t.table_number)
+                        const items = tableOrderItems.filter(
+                          (i) => formatTableNumber(i.table_number) === tableNumClean && !i.paid
+                        )
+                        const total = items.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
+
+                        return (
+                          <div
+                            key={tableNumClean}
+                            className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-white">Mesa {tableNumClean}</span>
+                              <span className="text-base font-extrabold text-amber-400">
+                                R$ {total.toFixed(2)}
+                              </span>
+                            </div>
+
+                            <div className="text-xs text-slate-400 space-y-1">
+                              {items.map((i) => (
+                                <div key={i.id} className="flex justify-between">
+                                  <span>
+                                    {i.qty}x {i.product_name}
+                                  </span>
+                                  <span>R$ {(i.unit_price * i.qty).toFixed(2)}</span>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => handleCloseTableBill(tableNumClean)}
+                                className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow cursor-pointer"
+                              >
+                                Receber & Liberar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPixModal({
+                                    isOpen: true,
+                                    title: `Cobrança PIX • Mesa ${tableNumClean}`,
+                                    amount: total,
+                                    tableNumber: tableNumClean,
+                                    txid: `MESA${tableNumClean}`,
+                                    isDelivery: false,
+                                    guestName: '',
+                                  })
+                                }}
+                                className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                                title="Gerar QR Code Pix para cobrança no caixa"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>PIX</span>
+                              </button>
+                              <button
+                                onClick={() => handleRejectTableTrote(tableNumClean)}
+                                className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                                title="Recusar trote / Cancelar sem cobrar"
+                              >
+                                <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                                Trote
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                  </div>
+                </div>
+
+                {/* Histórico & Auditoria */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
+                  <h3 className="font-bold text-white text-base">
+                    Histórico & Auditoria de Fechamentos (Snapshot p/ Reabertura)
+                  </h3>
+
+                  <div className="space-y-2">
+                    {historyLogs.length === 0 ? (
+                      <div className="text-xs text-slate-500 py-4">Nenhum registro histórico ainda.</div>
+                    ) : (
+                      historyLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 text-xs flex items-center justify-between gap-4"
+                        >
+                          <div>
+                            <div className="font-semibold text-white">{log.summary}</div>
+                            <div className="text-[11px] text-slate-500">
+                              {new Date(log.created_at).toLocaleString()} &bull; Operador: {log.operator}
+                            </div>
+                          </div>
+
+                          {log.can_reopen && (
+                            <button
+                              onClick={() => handleReopenTableFromHistory(log)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Reabrir Mesa
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Gerador de Plaquinhas QR Code das Mesas (Visível em Gestão e Visão Completa) */}
+            {(gestaoSubTab === 'gestao' || gestaoSubTab === 'todos') && (
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-white text-base flex items-center gap-2">
@@ -2775,11 +3481,12 @@ export default function App() {
                           <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
                         </a>
                       </div>
-                    </div>
-                  )
-                })}
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </main>
@@ -2860,7 +3567,18 @@ export default function App() {
                 </button>
               </div>
 
-              {clientSubMode === 'mesa' && selectedTableObj.status !== 'OCUPADA' ? (
+              {clientSubMode === 'delivery' && !store.is_open ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    notify('🔴 A loja está fechada no momento para novos pedidos de delivery!', true)
+                  }
+                  className="px-5 py-2.5 rounded-xl bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs uppercase flex items-center gap-1.5 cursor-not-allowed"
+                >
+                  <Lock className="w-4 h-4 text-rose-400" />
+                  Loja Fechada
+                </button>
+              ) : clientSubMode === 'mesa' && selectedTableObj.status !== 'OCUPADA' ? (
                 <button
                   onClick={() => {
                     notify(
