@@ -98,17 +98,17 @@ function formatWhatsAppPhoneBr(rawPhone) {
   return `55${withoutLeadingZero}`
 }
 
-// Monta link oficial https://wa.me/55... com ficha pronta de entrega para o motoqueiro
-function buildMotoboyWhatsAppUrl(del, storeObj) {
-  const phoneBr = formatWhatsAppPhoneBr(storeObj?.motoboy_whatsapp)
+// Gera o texto formatado da ficha pronta de entrega para o motoqueiro
+function buildMotoboySlipText(del, storeObj) {
+  if (!del) return ''
   const paymentLabel =
     del.payment_method === 'PIX_APP'
       ? 'PIX Online (Conferir Pagamento)'
       : del.payment_method === 'CARTAO_ENTREGA'
-      ? 'Cartão na Entrega (Levar Maquininha)'
-      : del.payment_method === 'DINHEIRO'
-      ? `Dinheiro na Entrega${del.change_for ? ` (Troco p/ R$ ${del.change_for})` : ''}`
-      : del.payment_method || 'A Combinar'
+        ? 'Cartão na Entrega (Levar Maquininha)'
+        : del.payment_method === 'DINHEIRO'
+          ? `Dinheiro na Entrega${del.change_for ? ` (Troco p/ R$ ${del.change_for})` : ''}`
+          : del.payment_method || 'A Combinar'
 
   const lines = [
     `🛵 *FICHA DE ENTREGA - ${(storeObj?.name || 'PEDE AQUI').toUpperCase()}*`,
@@ -126,7 +126,15 @@ function buildMotoboyWhatsAppUrl(del, storeObj) {
     `📌 *Situação:* ${del.paid ? '✅ PAGO VIA PIX' : '⚠️ COBRAR NA ENTREGA'}`,
   ].filter(Boolean)
 
-  const encodedText = encodeURIComponent(lines.join('\n'))
+  return lines.join('\n')
+}
+
+// Monta link oficial https://wa.me/55... com ficha pronta de entrega para o motoqueiro
+function buildMotoboyWhatsAppUrl(del, storeObj, phoneOverride = null) {
+  const rawPhone = phoneOverride !== null ? phoneOverride : storeObj?.motoboy_whatsapp
+  const phoneBr = formatWhatsAppPhoneBr(rawPhone)
+  const slipText = buildMotoboySlipText(del, storeObj)
+  const encodedText = encodeURIComponent(slipText)
   return phoneBr
     ? `https://wa.me/${phoneBr}?text=${encodedText}`
     : `https://wa.me/?text=${encodedText}`
@@ -456,6 +464,19 @@ export default function App() {
   const [isSavingStoreSettings, setIsSavingStoreSettings] = useState(false)
   const [zonesDraft, setZonesDraft] = useState(null)
   const [isSavingZones, setIsSavingZones] = useState(false)
+
+  // Estados Mobile-First: Bottom-Sheet da Sacola/Comanda, Fechamento de Mesa e WhatsApp Motoqueiro
+  const [showMobileBagSheet, setShowMobileBagSheet] = useState(false)
+  const [closeTableModal, setCloseTableModal] = useState({
+    isOpen: false,
+    tableNumber: null,
+    paymentMethod: 'PIX',
+  })
+  const [motoboyModal, setMotoboyModal] = useState({
+    isOpen: false,
+    delivery: null,
+    phoneOverride: null,
+  })
 
   // Toast temporário de notificação (suporte a sucesso e erro visual)
   const notify = (msg, isError = false) => {
@@ -797,6 +818,7 @@ export default function App() {
 
     setDeliveries((prev) => [newDelivery, ...prev])
     setCart([])
+    setShowMobileBagSheet(false)
     notify('🎉 Pedido de Delivery enviado com sucesso para a Cozinha!')
 
     if (deliveryForm.payment_method === 'PIX_APP') {
@@ -836,10 +858,10 @@ export default function App() {
       prev.map((t) =>
         formatTableNumber(t.table_number) === formattedTable
           ? {
-              ...t,
-              status: 'AGUARDANDO_CONFIRMACAO',
-              opened_by: guest,
-            }
+            ...t,
+            status: 'AGUARDANDO_CONFIRMACAO',
+            opened_by: guest,
+          }
           : t
       )
     )
@@ -943,11 +965,11 @@ export default function App() {
         prev.map((t) =>
           formatTableNumber(t.table_number) === formattedTable
             ? {
-                ...t,
-                status: 'OCUPADA',
-                opened_by: t.opened_by || 'Garçom',
-                verified: true,
-              }
+              ...t,
+              status: 'OCUPADA',
+              opened_by: t.opened_by || 'Garçom',
+              verified: true,
+            }
             : t
         )
       )
@@ -1206,14 +1228,14 @@ export default function App() {
       prev.map((t) =>
         formatTableNumber(t.table_number) === formattedTable
           ? {
-              ...t,
-              status: 'LIVRE',
-              opened_by: '',
-              verified: false,
-              guests: [],
-              waiter_call: false,
-              call_reason: '',
-            }
+            ...t,
+            status: 'LIVRE',
+            opened_by: '',
+            verified: false,
+            guests: [],
+            waiter_call: false,
+            call_reason: '',
+          }
           : t
       )
     )
@@ -1275,9 +1297,8 @@ export default function App() {
       store_id: storeId,
       event_type: 'RECUSA_TROTE',
       table_number: formattedTable,
-      summary: `Recusa de trote / cancelamento da Mesa ${formattedTable}${
-        tableItems.length > 0 ? ` (${tableItems.length} itens descartados)` : ''
-      }`,
+      summary: `Recusa de trote / cancelamento da Mesa ${formattedTable}${tableItems.length > 0 ? ` (${tableItems.length} itens descartados)` : ''
+        }`,
       operator: 'Garçom / Caixa',
       can_reopen: false,
       snapshot_items: tableItems,
@@ -1298,14 +1319,14 @@ export default function App() {
       prev.map((t) =>
         formatTableNumber(t.table_number) === formattedTable
           ? {
-              ...t,
-              status: 'LIVRE',
-              opened_by: '',
-              verified: false,
-              guests: [],
-              waiter_call: false,
-              call_reason: '',
-            }
+            ...t,
+            status: 'LIVRE',
+            opened_by: '',
+            verified: false,
+            guests: [],
+            waiter_call: false,
+            call_reason: '',
+          }
           : t
       )
     )
@@ -1575,10 +1596,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black">
-      {/* Toast de Notificação */}
+      {/* Toast de Notificação (Topo no Mobile para não cobrir a barra inferior; Canto inferior no Desktop) */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 font-semibold rounded-xl shadow-2xl transition-all ${
+          className={`fixed top-3 inset-x-3 sm:inset-x-auto sm:top-auto sm:bottom-5 sm:right-5 z-[60] max-w-md mx-auto sm:mx-0 flex items-center gap-2.5 px-4 py-3 font-semibold rounded-2xl shadow-2xl transition-all ${
             toast.isError
               ? 'bg-rose-600 text-white border border-rose-400 animate-pulse'
               : 'bg-amber-500 text-slate-950 animate-bounce'
@@ -1608,11 +1629,10 @@ export default function App() {
                     {store.name}
                   </h1>
                   <span
-                    className={`px-2 py-0.5 text-[10px] uppercase font-bold rounded-full ${
-                      store.is_open
-                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                    }`}
+                    className={`px-2 py-0.5 text-[10px] uppercase font-bold rounded-full ${store.is_open
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                      }`}
                   >
                     {store.is_open ? 'Aberto' : 'Fechado'}
                   </span>
@@ -1626,9 +1646,8 @@ export default function App() {
             {/* Status Realtime Mobile / Badge */}
             <div className="flex md:hidden items-center gap-1.5 text-xs text-slate-400">
               <Radio
-                className={`w-3.5 h-3.5 ${
-                  realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
-                }`}
+                className={`w-3.5 h-3.5 ${realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+                  }`}
               />
               <span className="text-[11px] font-mono">{realtimeStatus}</span>
             </div>
@@ -1639,11 +1658,10 @@ export default function App() {
             <nav className="flex items-center gap-1 sm:gap-2 p-1 bg-slate-950/80 rounded-xl border border-slate-800 overflow-x-auto w-full md:w-auto justify-center">
               <button
                 onClick={() => setActiveView('cliente')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
-                  effectiveView === 'cliente'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                }`}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${effectiveView === 'cliente'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  }`}
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>Cardápio</span>
@@ -1651,11 +1669,10 @@ export default function App() {
 
               <button
                 onClick={() => setActiveView('garcom')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all relative shrink-0 ${
-                  effectiveView === 'garcom'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                }`}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all relative shrink-0 ${effectiveView === 'garcom'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  }`}
               >
                 <UserCheck className="w-4 h-4" />
                 <span>App Garçom</span>
@@ -1666,11 +1683,10 @@ export default function App() {
 
               <button
                 onClick={() => setActiveView('kds')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 relative ${
-                  effectiveView === 'kds'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                }`}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 relative ${effectiveView === 'kds'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  }`}
               >
                 <Flame className="w-4 h-4" />
                 <span>Cozinha KDS</span>
@@ -1683,11 +1699,10 @@ export default function App() {
 
               <button
                 onClick={() => setActiveView('gestao')}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
-                  effectiveView === 'gestao'
-                    ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                }`}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${effectiveView === 'gestao'
+                  ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  }`}
               >
                 <LayoutDashboard className="w-4 h-4" />
                 <span>Caixa & Gestão</span>
@@ -1714,9 +1729,8 @@ export default function App() {
           <div className="hidden md:flex items-center gap-3">
             <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-800/70 border border-slate-700/80 text-xs">
               <Radio
-                className={`w-3.5 h-3.5 ${
-                  realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
-                }`}
+                className={`w-3.5 h-3.5 ${realtimeStatus === 'SUBSCRIBED' ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+                  }`}
               />
               <span className="text-slate-400">Realtime:</span>
               <span className="font-semibold text-emerald-400 font-mono text-[11px]">{realtimeStatus}</span>
@@ -1766,37 +1780,37 @@ export default function App() {
               </div>
             )}
 
-            {/* Seletor Sub-modo: Delivery vs Mesa QR */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-4">
-              <div className="flex items-center gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800">
+            {/* Seletor Sub-modo: Delivery vs Mesa QR (Mobile-First 360px-430px) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
+              <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2 bg-slate-900 p-1.5 rounded-xl border border-slate-800 w-full sm:w-auto">
                 <button
                   onClick={() => setClientSubMode('delivery')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
                     clientSubMode === 'delivery'
                       ? 'bg-amber-500 text-slate-950 shadow'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <Truck className="w-4 h-4" />
-                  <span>Delivery / Em Casa</span>
+                  <Truck className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Delivery / Em Casa</span>
                 </button>
                 <button
                   onClick={() => setClientSubMode('mesa')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
                     clientSubMode === 'mesa'
                       ? 'bg-amber-500 text-slate-950 shadow'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <QrCode className="w-4 h-4" />
-                  <span>No Salão (Mesa QR)</span>
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span className="truncate">No Salão (Mesa QR)</span>
                 </button>
               </div>
 
               {clientSubMode === 'mesa' && (
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
                   {isTableLocked ? (
-                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-xs shadow-sm">
+                    <div className="min-h-[40px] flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold text-xs shadow-sm">
                       <QrCode className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span>Mesa {formatTableNumber(clientSelectedTable)} (QR Code Ativo)</span>
                     </div>
@@ -1806,7 +1820,7 @@ export default function App() {
                       <select
                         value={formatTableNumber(clientSelectedTable)}
                         onChange={(e) => setClientSelectedTable(formatTableNumber(e.target.value))}
-                        className="bg-slate-800 border border-slate-700 text-amber-400 font-bold px-3 py-1.5 rounded-lg text-xs outline-none"
+                        className="min-h-[40px] bg-slate-800 border border-slate-700 text-amber-400 font-bold px-3 py-1.5 rounded-lg text-xs outline-none"
                       >
                         {tables.map((t) => {
                           const num = formatTableNumber(t.table_number)
@@ -1821,10 +1835,10 @@ export default function App() {
                   )}
                   <button
                     onClick={() => handleCallWaiter(clientSelectedTable, 'Dúvida no cardápio')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/40 text-xs font-semibold hover:bg-rose-500/30 transition-all"
+                    className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/40 text-xs font-semibold hover:bg-rose-500/30 active:scale-95 transition-all cursor-pointer"
                   >
-                    <Bell className="w-3.5 h-3.5" />
-                    Chamar Garçom
+                    <Bell className="w-3.5 h-3.5 shrink-0" />
+                    <span>Chamar Garçom</span>
                   </button>
                 </div>
               )}
@@ -1855,9 +1869,8 @@ export default function App() {
                     return (
                       <div
                         key={prod.id}
-                        className={`p-4 rounded-2xl bg-slate-900/80 border transition-all flex flex-col justify-between gap-3 ${
-                          hasMissing ? 'border-rose-500/50 bg-rose-950/10' : 'border-slate-800 hover:border-slate-700'
-                        }`}
+                        className={`p-4 rounded-2xl bg-slate-900/80 border transition-all flex flex-col justify-between gap-3 ${hasMissing ? 'border-rose-500/50 bg-rose-950/10' : 'border-slate-800 hover:border-slate-700'
+                          }`}
                       >
                         <div>
                           <div className="flex items-start justify-between gap-2">
@@ -1896,7 +1909,7 @@ export default function App() {
                               onClick={() =>
                                 notify('🔴 A loja está fechada no momento para novos pedidos de delivery!', true)
                               }
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs opacity-80 cursor-not-allowed"
+                              className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs opacity-80 cursor-not-allowed"
                             >
                               <Lock className="w-3.5 h-3.5" />
                               <span>Loja Fechada</span>
@@ -1909,7 +1922,7 @@ export default function App() {
                                 setSelectedMeatPoint('Ao Ponto')
                                 setOrderNotes('')
                               }}
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-transform active:scale-95 cursor-pointer"
+                              className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-transform active:scale-95 cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5 stroke-[3]" />
                               {clientSubMode === 'delivery' ? 'Adicionar' : 'Pedir na Mesa'}
@@ -2132,11 +2145,10 @@ export default function App() {
                       <button
                         type="submit"
                         disabled={cart.length === 0 || !store.is_open}
-                        className={`w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${
-                          !store.is_open
-                            ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
-                            : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 cursor-pointer'
-                        }`}
+                        className={`w-full py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${!store.is_open
+                          ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
+                          : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 cursor-pointer'
+                          }`}
                       >
                         {!store.is_open ? 'Loja Fechada no Momento' : 'Confirmar e Enviar Pedido'}
                       </button>
@@ -2157,13 +2169,12 @@ export default function App() {
                       </div>
 
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          selectedTableObj.status === 'OCUPADA'
-                            ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
-                            : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${selectedTableObj.status === 'OCUPADA'
+                          ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                          : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
                             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse'
                             : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        }`}
+                          }`}
                       >
                         {selectedTableObj.status}
                       </span>
@@ -2221,15 +2232,14 @@ export default function App() {
                                   {item.qty}x {item.product_name}
                                 </span>
                                 <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                    item.status === 'PENDENTE'
-                                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                      : item.status === 'PREPARANDO'
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${item.status === 'PENDENTE'
+                                    ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                    : item.status === 'PREPARANDO'
                                       ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
                                       : item.status === 'PRONTO'
-                                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                      : 'bg-slate-700 text-slate-300'
-                                  }`}
+                                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-slate-700 text-slate-300'
+                                    }`}
                                 >
                                   {item.status}
                                 </span>
@@ -2295,6 +2305,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setShowMobileBagSheet(false)
                                       setPixModal({
                                         isOpen: true,
                                         title: `Pagamento PIX • Mesa ${currentTableNum} (${clientGuestName})`,
@@ -2305,9 +2316,9 @@ export default function App() {
                                         guestName: clientGuestName,
                                       })
                                     }}
-                                    className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
+                                    className="w-full min-h-[44px] py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
                                   >
-                                    <QrCode className="w-4 h-4" />
+                                    <QrCode className="w-4 h-4 shrink-0" />
                                     <span>Pagar Minha Parte (R$ {myTotal.toFixed(2)}) via PIX</span>
                                   </button>
                                 )}
@@ -2315,6 +2326,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setShowMobileBagSheet(false)
                                     setPixModal({
                                       isOpen: true,
                                       title: `Pagamento PIX Total • Mesa ${currentTableNum}`,
@@ -2325,18 +2337,18 @@ export default function App() {
                                       guestName: clientGuestName,
                                     })
                                   }}
-                                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
+                                  className="w-full min-h-[44px] py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer"
                                 >
-                                  <QrCode className="w-4 h-4" />
+                                  <QrCode className="w-4 h-4 shrink-0" />
                                   <span>Pagar Conta Total (R$ {totalMesa.toFixed(2)}) via PIX</span>
                                 </button>
 
                                 <button
                                   type="button"
                                   onClick={() => handleCallWaiter(currentTableNum, 'Pedir a Conta')}
-                                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                                  className="w-full min-h-[44px] py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700/80 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                                 >
-                                  <Bell className="w-3.5 h-3.5 text-rose-400" />
+                                  <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                                   <span>Pedir a Conta ao Garçom</span>
                                 </button>
                               </div>
@@ -2353,15 +2365,15 @@ export default function App() {
         )}
 
         {/* ----------------------------------------------------------------- */}
-        {/* VISÃO 2: APP GARÇOM (ATENDIMENTO SALÃO)                           */}
+        {/* VISÃO 2: APP GARÇOM (ATENDIMENTO SALÃO • TOQUE RÁPIDO MIN-H-44PX) */}
         {/* ----------------------------------------------------------------- */}
         {effectiveView === 'garcom' && (
           <div className="space-y-6">
             {/* Banner de Chamados Ativos */}
             {activeWaiterCalls.length > 0 && (
-              <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex flex-col md:flex-row items-center justify-between gap-3 animate-pulse">
+              <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <Bell className="w-6 h-6 text-rose-400 shrink-0" />
+                  <Bell className="w-6 h-6 text-rose-400 shrink-0 animate-bounce" />
                   <div>
                     <h3 className="font-bold text-white text-sm">
                       Chamado de Garçom Ativo!
@@ -2372,14 +2384,15 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                   {activeWaiterCalls.map((t) => (
                     <button
                       key={t.table_number}
                       onClick={() => handleDismissWaiterCall(t.table_number)}
-                      className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs"
+                      className="min-h-[44px] flex-1 sm:flex-initial px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 active:scale-95 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-md transition-all cursor-pointer"
                     >
-                      Atender Mesa {formatTableNumber(t.table_number)}
+                      <Check className="w-4 h-4 stroke-[3]" />
+                      <span>Atender Mesa {formatTableNumber(t.table_number)}</span>
                     </button>
                   ))}
                 </div>
@@ -2388,7 +2401,7 @@ export default function App() {
 
             {/* Grid de Mesas do Salão */}
             <div>
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
                   <UserCheck className="w-5 h-5 text-amber-400" />
                   Salão - Mapa de Mesas
@@ -2400,7 +2413,7 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
                 {tables.map((tab) => {
                   const tableNumClean = formatTableNumber(tab.table_number)
                   const isOcupada = tab.status === 'OCUPADA'
@@ -2411,27 +2424,26 @@ export default function App() {
                   return (
                     <div
                       key={tableNumClean}
-                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ${
-                        isOcupada
-                          ? 'bg-blue-950/20 border-blue-500/40'
-                          : isAguardando
-                          ? 'bg-amber-950/25 border-amber-500/50 shadow-lg shadow-amber-500/10 animate-pulse'
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition-all ${isOcupada
+                        ? 'bg-blue-950/20 border-blue-500/40'
+                        : isAguardando
+                          ? 'bg-amber-950/25 border-amber-500/50 shadow-lg shadow-amber-500/10'
                           : 'bg-slate-900/60 border-slate-800'
-                      }`}
+                        }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-xl font-black text-white tracking-wide">
                             Mesa {tableNumClean}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold truncate max-w-[140px] ${
                               isOcupada
                                 ? 'bg-blue-500/20 text-blue-400'
                                 : isAguardando
-                                ? 'bg-amber-500 text-slate-950 font-extrabold'
+                                ? 'bg-amber-500 text-slate-950 font-extrabold animate-pulse'
                                 : 'bg-emerald-500/20 text-emerald-400'
-                            }`}
+                              }`}
                           >
                             {tab.status}
                           </span>
@@ -2444,23 +2456,23 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                      <div className="space-y-2 pt-2.5 border-t border-slate-800/80">
                         {isAguardando && (
-                          <div className="grid grid-cols-2 gap-1.5">
+                          <div className="grid grid-cols-2 gap-2">
                             <button
                               onClick={() => handleConfirmTable(tableNumClean)}
-                              className="py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-1"
+                              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
                             >
-                              <Check className="w-3.5 h-3.5 stroke-[3]" />
-                              Aprovar
+                              <Check className="w-4 h-4 stroke-[3] shrink-0" />
+                              <span>Confirmar</span>
                             </button>
                             <button
                               onClick={() => handleRejectTableTrote(tableNumClean)}
-                              className="py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1"
+                              className="min-h-[44px] px-3 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/40 text-xs font-bold transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
                               title="Recusar solicitação/trote e liberar mesa"
                             >
-                              <X className="w-3.5 h-3.5 stroke-[3]" />
-                              Recusar
+                              <X className="w-4 h-4 stroke-[3] shrink-0" />
+                              <span>Recusar</span>
                             </button>
                           </div>
                         )}
@@ -2468,11 +2480,11 @@ export default function App() {
                         {isOcupada && (
                           <button
                             onClick={() => handleRejectTableTrote(tableNumClean)}
-                            className="w-full py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/20 text-xs font-medium flex items-center justify-center gap-1 transition-all"
+                            className="w-full min-h-[44px] py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 text-rose-400 border border-rose-500/20 text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                             title="Recusar trote e liberar mesa imediatamente"
                           >
-                            <X className="w-3 h-3" />
-                            Recusar Trote / Liberar
+                            <X className="w-3.5 h-3.5 shrink-0" />
+                            <span>Recusar Trote / Liberar</span>
                           </button>
                         )}
 
@@ -2481,7 +2493,7 @@ export default function App() {
                             setWaiterOrderForm({ ...waiterOrderForm, table_number: tableNumClean })
                             notify(`Mesa ${tableNumClean} selecionada para lançamento rápido`)
                           }}
-                          className="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                          className="w-full min-h-[44px] py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-xs font-semibold transition-all cursor-pointer"
                         >
                           Lançar Pedido
                         </button>
@@ -2493,13 +2505,13 @@ export default function App() {
             </div>
 
             {/* Lançamento Rápido do Garçom */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-3.5 items-end">
               <div>
                 <label className="text-xs text-slate-400 block mb-1">Mesa</label>
                 <select
                   value={formatTableNumber(waiterOrderForm.table_number)}
                   onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, table_number: formatTableNumber(e.target.value) })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                  className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
                 >
                   {tables.map((t) => {
                     const num = formatTableNumber(t.table_number)
@@ -2517,7 +2529,7 @@ export default function App() {
                 <select
                   value={waiterOrderForm.product_id}
                   onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, product_id: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                  className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
                 >
                   <option value="">Selecione um produto...</option>
                   {products.map((p) => (
@@ -2535,7 +2547,7 @@ export default function App() {
                   placeholder="Ex: Ao ponto, sem cebola"
                   value={waiterOrderForm.notes}
                   onChange={(e) => setWaiterOrderForm({ ...waiterOrderForm, notes: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-xs text-white"
+                  className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white"
                 />
               </div>
 
@@ -2556,14 +2568,14 @@ export default function App() {
                   )
                   setWaiterOrderForm({ ...waiterOrderForm, notes: '' })
                 }}
-                className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase"
+                className="w-full min-h-[44px] py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs uppercase transition-all cursor-pointer"
               >
                 Enviar p/ Cozinha/Bar
               </button>
             </div>
 
             {/* Itens Prontos para Entrega no Salão */}
-            <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800">
+            <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/80 border border-slate-800">
               <h3 className="text-base font-bold text-white mb-3 flex items-center gap-2">
                 <CheckCircle className="w-5 h-5 text-emerald-400" />
                 Prontos para Entregar na Mesa ({tableOrderItems.filter((i) => i.status === 'PRONTO').length})
@@ -2575,21 +2587,22 @@ export default function App() {
                   .map((item) => (
                     <div
                       key={item.id}
-                      className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-between"
+                      className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-500/30 flex items-center justify-between gap-3"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="font-bold text-white text-sm">
                           Mesa {formatTableNumber(item.table_number)} &bull; {item.qty}x {item.product_name}
                         </div>
-                        <div className="text-xs text-emerald-300">
+                        <div className="text-xs text-emerald-300 truncate">
                           {item.meat_point ? `Ponto: ${item.meat_point}` : ''} {item.notes ? `(${item.notes})` : ''}
                         </div>
                       </div>
                       <button
                         onClick={() => handleUpdateItemStatus(item.id, 'ENTREGUE')}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                        className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 shrink-0 shadow-md transition-all cursor-pointer"
                       >
-                        Entregue
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Entregue</span>
                       </button>
                     </div>
                   ))}
@@ -2622,11 +2635,10 @@ export default function App() {
                   <button
                     key={st}
                     onClick={() => setKdsStation(st)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      (kdsStation || 'TODOS').toUpperCase() === st.toUpperCase()
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${(kdsStation || 'TODOS').toUpperCase() === st.toUpperCase()
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                      }`}
                   >
                     {st}
                   </button>
@@ -2656,11 +2668,10 @@ export default function App() {
                   return (
                     <div
                       key={item.id}
-                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-4 transition-all ${
-                        isPreparing
-                          ? 'bg-blue-950/20 border-blue-500/50'
-                          : 'bg-slate-900/90 border-amber-500/30'
-                      }`}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-4 transition-all ${isPreparing
+                        ? 'bg-blue-950/20 border-blue-500/50'
+                        : 'bg-slate-900/90 border-amber-500/30'
+                        }`}
                     >
                       <div>
                         <div className="flex items-center justify-between">
@@ -2668,58 +2679,57 @@ export default function App() {
                             MESA {formatTableNumber(item.table_number)}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              itemStation === 'COZINHA'
-                                ? 'bg-orange-500/20 text-orange-400'
-                                : 'bg-cyan-500/20 text-cyan-400'
-                            }`}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${itemStation === 'COZINHA'
+                              ? 'bg-orange-500/20 text-orange-400'
+                              : 'bg-cyan-500/20 text-cyan-400'
+                              }`}
                           >
                             {itemStation}
                           </span>
                         </div>
 
-                      <div className="mt-2">
-                        <h4 className="text-lg font-bold text-white">
-                          {item.qty}x {item.product_name}
-                        </h4>
-                        {item.meat_point && (
-                          <div className="mt-1 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-xs font-semibold inline-block">
-                            🥩 Ponto: {item.meat_point}
-                          </div>
-                        )}
-                        {item.notes && (
-                          <div className="mt-1.5 text-xs text-amber-300 bg-amber-500/10 p-2 rounded-lg border border-amber-500/20">
-                            Obs: {item.notes}
-                          </div>
-                        )}
+                        <div className="mt-2">
+                          <h4 className="text-lg font-bold text-white">
+                            {item.qty}x {item.product_name}
+                          </h4>
+                          {item.meat_point && (
+                            <div className="mt-1 px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-xs font-semibold inline-block">
+                              🥩 Ponto: {item.meat_point}
+                            </div>
+                          )}
+                          {item.notes && (
+                            <div className="mt-1.5 text-xs text-amber-300 bg-amber-500/10 p-2 rounded-lg border border-amber-500/20">
+                              Obs: {item.notes}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-400">
+                          <Clock className="w-3.5 h-3.5 text-slate-500" />
+                          <span>Solicitado por: {item.guest_name}</span>
+                        </div>
                       </div>
 
-                      <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-400">
-                        <Clock className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Solicitado por: {item.guest_name}</span>
+                      <div className="flex items-center gap-2 pt-3 border-t border-slate-800">
+                        {item.status === 'PENDENTE' ? (
+                          <button
+                            onClick={() => handleUpdateItemStatus(item.id, 'PREPARANDO')}
+                            className="w-full py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs"
+                          >
+                            Iniciar Preparo
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleUpdateItemStatus(item.id, 'PRONTO')}
+                            className="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
+                          >
+                            Finalizar (Pronto!)
+                          </button>
+                        )}
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2 pt-3 border-t border-slate-800">
-                      {item.status === 'PENDENTE' ? (
-                        <button
-                          onClick={() => handleUpdateItemStatus(item.id, 'PREPARANDO')}
-                          className="w-full py-2 rounded-xl bg-blue-500 hover:bg-blue-400 text-slate-950 font-bold text-xs"
-                        >
-                          Iniciar Preparo
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => handleUpdateItemStatus(item.id, 'PRONTO')}
-                          className="w-full py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
-                        >
-                          Finalizar (Pronto!)
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
             </div>
 
             {/* Pedidos de Delivery na Cozinha */}
@@ -2755,18 +2765,23 @@ export default function App() {
                       </div>
 
                       <div className="flex flex-col sm:flex-row gap-2">
-                        <a
-                          href={buildMotoboyWhatsAppUrl(del, store)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-1.5 transition-all"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMotoboyModal({
+                              isOpen: true,
+                              delivery: del,
+                              phoneOverride: null,
+                            })
+                          }
+                          className="min-h-[44px] flex-1 py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                         >
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span>Chamar Motoqueiro no Zap</span>
-                        </a>
+                        </button>
                         <button
                           onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
-                          className="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
+                          className="min-h-[44px] flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
                         >
                           Pronto &bull; Marcar Saiu para Entrega
                         </button>
@@ -2789,11 +2804,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setGestaoSubTab('gestao')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                    gestaoSubTab === 'gestao'
-                      ? 'bg-amber-500 text-slate-950 shadow-md'
-                      : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
-                  }`}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${gestaoSubTab === 'gestao'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
+                    }`}
                 >
                   <Settings className="w-4 h-4" />
                   <span>Gestão (Loja, Pix & Taxas)</span>
@@ -2802,11 +2816,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setGestaoSubTab('caixa')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                    gestaoSubTab === 'caixa'
-                      ? 'bg-amber-500 text-slate-950 shadow-md'
-                      : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
-                  }`}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${gestaoSubTab === 'caixa'
+                    ? 'bg-amber-500 text-slate-950 shadow-md'
+                    : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700'
+                    }`}
                 >
                   <DollarSign className="w-4 h-4" />
                   <span>Caixa & Despacho Delivery</span>
@@ -2815,11 +2828,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setGestaoSubTab('todos')}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                    gestaoSubTab === 'todos'
-                      ? 'bg-slate-800 text-amber-400 border border-amber-500/40'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${gestaoSubTab === 'todos'
+                    ? 'bg-slate-800 text-amber-400 border border-amber-500/40'
+                    : 'text-slate-400 hover:text-white'
+                    }`}
                 >
                   <LayoutDashboard className="w-3.5 h-3.5" />
                   <span>Visão Completa</span>
@@ -2828,11 +2840,10 @@ export default function App() {
 
               <div className="flex items-center gap-3 text-xs">
                 <span
-                  className={`px-3 py-1 rounded-full font-bold border ${
-                    store.is_open
-                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                      : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
-                  }`}
+                  className={`px-3 py-1 rounded-full font-bold border ${store.is_open
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                    }`}
                 >
                   {store.is_open ? '🟢 Aberta para Pedidos' : '🔴 Fechada no Momento'}
                 </span>
@@ -2880,9 +2891,8 @@ export default function App() {
                           Status da Loja (is_open)
                         </span>
                         <div
-                          className={`text-base font-extrabold mt-1 ${
-                            store.is_open ? 'text-emerald-400' : 'text-rose-400'
-                          }`}
+                          className={`text-base font-extrabold mt-1 ${store.is_open ? 'text-emerald-400' : 'text-rose-400'
+                            }`}
                         >
                           {store.is_open ? 'Aberta para Pedidos' : 'Fechada no Momento'}
                         </div>
@@ -2894,11 +2904,10 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleToggleStoreOpen}
-                        className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                          store.is_open
-                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
-                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
-                        }`}
+                        className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${store.is_open
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
+                          }`}
                       >
                         <Power className="w-4 h-4" />
                         <span>{store.is_open ? 'Fechar Loja Agora' : 'Abrir Loja para Pedidos'}</span>
@@ -3192,13 +3201,12 @@ export default function App() {
                                 {del.customer_name}
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  del.status === 'ENTREGUE'
-                                    ? 'bg-emerald-500/20 text-emerald-400'
-                                    : del.status === 'SAIU_ENTREGA'
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${del.status === 'ENTREGUE'
+                                  ? 'bg-emerald-500/20 text-emerald-400'
+                                  : del.status === 'SAIU_ENTREGA'
                                     ? 'bg-blue-500/20 text-blue-400'
                                     : 'bg-amber-500/20 text-amber-400'
-                                }`}
+                                  }`}
                               >
                                 {del.status}
                               </span>
@@ -3234,21 +3242,26 @@ export default function App() {
                             </div>
 
                             <div className="flex flex-wrap gap-2">
-                              <a
-                                href={buildMotoboyWhatsAppUrl(del, store)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex-1 py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-all"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMotoboyModal({
+                                    isOpen: true,
+                                    delivery: del,
+                                    phoneOverride: null,
+                                  })
+                                }
+                                className="min-h-[44px] flex-1 py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow transition-all cursor-pointer"
                               >
-                                <MessageCircle className="w-3.5 h-3.5" />
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                                 <span>Chamar Motoqueiro no Zap</span>
-                              </a>
+                              </button>
 
                               {del.status === 'EM_PREPARO' && (
                                 <button
                                   type="button"
                                   onClick={() => handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')}
-                                  className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 font-bold text-xs transition-all cursor-pointer"
+                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 font-bold text-xs transition-all cursor-pointer"
                                 >
                                   Saiu p/ Entrega
                                 </button>
@@ -3258,7 +3271,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => handleUpdateDeliveryStatus(del.id, 'ENTREGUE')}
-                                  className="px-3 py-2 rounded-lg bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-slate-950 border border-blue-500/40 font-bold text-xs transition-all cursor-pointer"
+                                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-500/20 hover:bg-blue-500 text-blue-300 hover:text-slate-950 border border-blue-500/40 font-bold text-xs transition-all cursor-pointer"
                                 >
                                   Concluir
                                 </button>
@@ -3313,8 +3326,15 @@ export default function App() {
 
                             <div className="flex gap-2">
                               <button
-                                onClick={() => handleCloseTableBill(tableNumClean)}
-                                className="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow cursor-pointer"
+                                type="button"
+                                onClick={() =>
+                                  setCloseTableModal({
+                                    isOpen: true,
+                                    tableNumber: tableNumClean,
+                                    paymentMethod: 'PIX',
+                                  })
+                                }
+                                className="min-h-[44px] flex-1 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase transition-all shadow cursor-pointer"
                               >
                                 Receber & Liberar
                               </button>
@@ -3331,7 +3351,7 @@ export default function App() {
                                     guestName: '',
                                   })
                                 }}
-                                className="px-3 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                                className="min-h-[44px] px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-amber-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
                                 title="Gerar QR Code Pix para cobrança no caixa"
                               >
                                 <QrCode className="w-3.5 h-3.5" />
@@ -3339,7 +3359,7 @@ export default function App() {
                               </button>
                               <button
                                 onClick={() => handleRejectTableTrote(tableNumClean)}
-                                className="px-3 py-2 rounded-lg bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                                className="min-h-[44px] px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-400 hover:text-white border border-rose-500/40 text-xs font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
                                 title="Recusar trote / Cancelar sem cobrar"
                               >
                                 <X className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -3394,93 +3414,93 @@ export default function App() {
             {/* Gerador de Plaquinhas QR Code das Mesas (Visível em Gestão e Visão Completa) */}
             {(gestaoSubTab === 'gestao' || gestaoSubTab === 'todos') && (
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-bold text-white text-base flex items-center gap-2">
-                    <QrCode className="w-5 h-5 text-amber-400" />
-                    Gerador de Plaquinhas QR Code das Mesas (Displays de Salão)
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    QR Codes reais apontando para o link direto de cada mesa ({typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=XX). Copie o link ou imprima para colocar nos displays de acrílico.
-                  </p>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-white text-base flex items-center gap-2">
+                      <QrCode className="w-5 h-5 text-amber-400" />
+                      Gerador de Plaquinhas QR Code das Mesas (Displays de Salão)
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      QR Codes reais apontando para o link direto de cada mesa ({typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=XX). Copie o link ou imprima para colocar nos displays de acrílico.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-2 self-start sm:self-auto transition-all shadow-sm cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>Imprimir Plaquinhas</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-2 self-start sm:self-auto transition-all shadow-sm cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>Imprimir Plaquinhas</span>
-                </button>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                {tables.map((t) => {
-                  const numClean = formatTableNumber(t.table_number)
-                  const tableUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=${numClean}`
-                  return (
-                    <div
-                      key={numClean}
-                      className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center text-center space-y-3 relative group hover:border-amber-500/40 transition-all shadow-lg"
-                    >
-                      {/* Topo da Plaquinha */}
-                      <div className="space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block truncate max-w-[160px]">
-                          {store.name || 'Point da Praça'}
-                        </span>
-                        <span className="text-[11px] text-slate-400 block font-medium">
-                          Cardápio & Comanda
-                        </span>
-                      </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                  {tables.map((t) => {
+                    const numClean = formatTableNumber(t.table_number)
+                    const tableUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/?mesa=${numClean}`
+                    return (
+                      <div
+                        key={numClean}
+                        className="p-4 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col items-center text-center space-y-3 relative group hover:border-amber-500/40 transition-all shadow-lg"
+                      >
+                        {/* Topo da Plaquinha */}
+                        <div className="space-y-0.5">
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block truncate max-w-[160px]">
+                            {store.name || 'Point da Praça'}
+                          </span>
+                          <span className="text-[11px] text-slate-400 block font-medium">
+                            Cardápio & Comanda
+                          </span>
+                        </div>
 
-                      {/* Destaque do Número da Mesa */}
-                      <div className="w-full py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-                        <span className="text-sm font-black text-amber-400 tracking-wider">
-                          MESA {numClean}
-                        </span>
-                      </div>
+                        {/* Destaque do Número da Mesa */}
+                        <div className="w-full py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
+                          <span className="text-sm font-black text-amber-400 tracking-wider">
+                            MESA {numClean}
+                          </span>
+                        </div>
 
-                      {/* QR Code SVG Real escaneável com celular */}
-                      <div className="p-2.5 bg-white rounded-xl shadow-md border border-slate-200">
-                        <QRCodeSVG
-                          value={tableUrl}
-                          size={130}
-                          level="M"
-                          includeMargin={false}
-                        />
-                      </div>
+                        {/* QR Code SVG Real escaneável com celular */}
+                        <div className="p-2.5 bg-white rounded-xl shadow-md border border-slate-200">
+                          <QRCodeSVG
+                            value={tableUrl}
+                            size={130}
+                            level="M"
+                            includeMargin={false}
+                          />
+                        </div>
 
-                      {/* Instruções */}
-                      <p className="text-[10px] text-slate-400 leading-tight">
-                        Aponte a câmera do celular para abrir o cardápio
-                      </p>
+                        {/* Instruções */}
+                        <p className="text-[10px] text-slate-400 leading-tight">
+                          Aponte a câmera do celular para abrir o cardápio
+                        </p>
 
-                      {/* Ações: Copiar Link e Abrir Link */}
-                      <div className="w-full pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                              navigator.clipboard.writeText(tableUrl)
-                              notify(`📋 Link da Mesa ${numClean} copiado!`)
-                            }
-                          }}
-                          className="flex-1 py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                          title="Copiar link direto da mesa para compartilhar ou testar"
-                        >
-                          <Copy className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Copiar Link</span>
-                        </button>
-                        <a
-                          href={tableUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white transition-all cursor-pointer"
-                          title="Abrir mesa em nova aba"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                        </a>
-                      </div>
+                        {/* Ações: Copiar Link e Abrir Link */}
+                        <div className="w-full pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                navigator.clipboard.writeText(tableUrl)
+                                notify(`📋 Link da Mesa ${numClean} copiado!`)
+                              }
+                            }}
+                            className="flex-1 py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                            title="Copiar link direto da mesa para compartilhar ou testar"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Copiar Link</span>
+                          </button>
+                          <a
+                            href={tableUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white transition-all cursor-pointer"
+                            title="Abrir mesa em nova aba"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                          </a>
+                        </div>
                       </div>
                     )
                   })}
@@ -3492,12 +3512,469 @@ export default function App() {
       </main>
 
       {/* ===================================================================== */}
-      {/* MODAL DE ADIÇÃO DE ITEM (PONTO DA CARNE & OBSERVAÇÕES)                 */}
+      {/* BARRA INFERIOR FIXA NO CELULAR DO CLIENTE (SACOLA / COMANDA MOBILE)   */}
+      {/* ===================================================================== */}
+      {effectiveView === 'cliente' &&
+        (() => {
+          const cartCount = cart.reduce((acc, i) => acc + i.qty, 0)
+          const cartSubtotal = cart.reduce((acc, i) => acc + i.subtotal, 0)
+          const deliveryBarTotal = cartCount > 0 ? cartSubtotal + currentDeliveryFee : 0
+
+          const currentTableNum = formatTableNumber(clientSelectedTable)
+          const mesaActiveItems = tableOrderItems.filter(
+            (i) => formatTableNumber(i.table_number) === currentTableNum && !i.paid
+          )
+          const mesaCount = mesaActiveItems.reduce((acc, i) => acc + i.qty, 0)
+          const mesaTotal = mesaActiveItems.reduce((acc, i) => acc + i.unit_price * i.qty, 0)
+
+          return (
+            <div className="fixed bottom-0 inset-x-0 z-30 lg:hidden bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-3.5 py-2.5 shadow-[0_-8px_30px_rgba(0,0,0,0.65)]">
+              <div className="max-w-lg mx-auto">
+                {clientSubMode === 'delivery' ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileBagSheet(true)}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.99] text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-between gap-3 shadow-lg transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ShoppingBag className="w-4 h-4 shrink-0 stroke-[2.5]" />
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-950/20 text-slate-950 font-black text-xs shrink-0">
+                        {cartCount} {cartCount === 1 ? 'item' : 'itens'}
+                      </span>
+                    </div>
+                    <span className="font-black text-xs sm:text-sm shrink-0">
+                      Ver Sacola &bull; R$ {deliveryBarTotal.toFixed(2).replace('.', ',')}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileBagSheet(true)}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 active:scale-[0.99] text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-between gap-3 shadow-lg transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-950/20 text-slate-950 font-black text-xs shrink-0">
+                        Mesa {currentTableNum} ({mesaCount})
+                      </span>
+                    </div>
+                    <span className="font-black text-sm shrink-0">
+                      Ver Minha Comanda &bull; R$ {mesaTotal.toFixed(2).replace('.', ',')}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })()}
+
+      {/* ===================================================================== */}
+      {/* BOTTOM-SHEET MOBILE DA SACOLA / COMANDA DO CLIENTE                    */}
+      {/* ===================================================================== */}
+      {showMobileBagSheet && effectiveView === 'cliente' && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-sm">
+          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="font-extrabold text-white text-base flex items-center gap-2">
+                {clientSubMode === 'delivery' ? (
+                  <>
+                    <ShoppingBag className="w-5 h-5 text-amber-400" />
+                    <span>Sua Sacola Delivery ({cart.reduce((s, i) => s + i.qty, 0)})</span>
+                  </>
+                ) : (
+                  <>
+                    <QrCode className="w-5 h-5 text-amber-400" />
+                    <span>Minha Comanda &bull; Mesa {formatTableNumber(clientSelectedTable)}</span>
+                  </>
+                )}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowMobileBagSheet(false)}
+                className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {clientSubMode === 'delivery' ? (
+              <div className="space-y-4">
+                {cart.length === 0 ? (
+                  <div className="py-8 text-center text-slate-400 text-xs">
+                    <ShoppingBag className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                    Sua sacola está vazia. Toque nos itens do cardápio para adicionar!
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {cart.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            {item.qty}x {item.product.name}
+                          </div>
+                          {item.meat_point && (
+                            <div className="text-[11px] text-amber-400">Ponto: {item.meat_point}</div>
+                          )}
+                          {item.notes && (
+                            <div className="text-[11px] text-slate-400 truncate">Obs: {item.notes}</div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-bold text-slate-200">R$ {item.subtotal.toFixed(2)}</span>
+                          <button
+                            type="button"
+                            onClick={() => setCart((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form onSubmit={handleCheckoutDelivery} className="space-y-3 pt-2 border-t border-slate-800">
+                  {!store.is_open && (
+                    <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>Loja fechada no momento. Novos pedidos bloqueados.</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-xs text-slate-400 block mb-1">Seu Nome *</label>
+                    <input
+                      type="text"
+                      required
+                      disabled={!store.is_open}
+                      value={deliveryForm.name}
+                      onChange={(e) => setDeliveryForm({ ...deliveryForm, name: e.target.value })}
+                      placeholder="Ex: Gabriel Souza"
+                      className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">WhatsApp</label>
+                      <input
+                        type="text"
+                        disabled={!store.is_open}
+                        value={deliveryForm.phone}
+                        onChange={(e) => setDeliveryForm({ ...deliveryForm, phone: e.target.value })}
+                        placeholder="(73) 99999-9999"
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">Tipo</label>
+                      <select
+                        disabled={!store.is_open}
+                        value={deliveryForm.mode}
+                        onChange={(e) => setDeliveryForm({ ...deliveryForm, mode: e.target.value })}
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                      >
+                        <option value="ENTREGA">Entrega em Casa</option>
+                        <option value="RETIRADA">Retirada no Balcão</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {deliveryForm.mode === 'ENTREGA' && (
+                    <>
+                      <div>
+                        <label className="text-xs text-slate-400 block mb-1">Bairro / Região *</label>
+                        <select
+                          disabled={!store.is_open}
+                          value={selectedDeliveryZone?.id || ''}
+                          onChange={(e) => {
+                            const zone = storeDeliveryZones.find((z) => z.id === e.target.value)
+                            setDeliveryForm({
+                              ...deliveryForm,
+                              zone_id: e.target.value,
+                              neighborhood: zone?.name || deliveryForm.neighborhood,
+                            })
+                          }}
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                        >
+                          {storeDeliveryZones.map((zone) => (
+                            <option key={zone.id} value={zone.id}>
+                              {zone.name} — R$ {Number(zone.fee || 0).toFixed(2)} ({zone.eta || '25-35 min'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs text-slate-400 block mb-1">Endereço (Rua e Número) *</label>
+                        <input
+                          type="text"
+                          disabled={!store.is_open}
+                          value={deliveryForm.address}
+                          onChange={(e) => setDeliveryForm({ ...deliveryForm, address: e.target.value })}
+                          placeholder="Ex: Rua Castro Alves, nº 120"
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs text-slate-400 block mb-1">Ponto de Referência</label>
+                        <input
+                          type="text"
+                          disabled={!store.is_open}
+                          value={deliveryForm.reference_point}
+                          onChange={(e) => setDeliveryForm({ ...deliveryForm, reference_point: e.target.value })}
+                          placeholder="Ex: Próximo à Igreja Matriz"
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label className="text-xs text-slate-400 block mb-1">Forma de Pagamento</label>
+                    <select
+                      disabled={!store.is_open}
+                      value={deliveryForm.payment_method}
+                      onChange={(e) => setDeliveryForm({ ...deliveryForm, payment_method: e.target.value })}
+                      className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                    >
+                      <option value="PIX_APP">PIX Online (QR Code / Copia e Cola)</option>
+                      <option value="CARTAO_ENTREGA">Cartão na Entrega (Maquininha)</option>
+                      <option value="DINHEIRO">Dinheiro na Entrega</option>
+                    </select>
+                  </div>
+
+                  {deliveryForm.payment_method === 'DINHEIRO' && (
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">Troco para quanto? (R$)</label>
+                      <input
+                        type="text"
+                        disabled={!store.is_open}
+                        value={deliveryForm.change_for}
+                        onChange={(e) => setDeliveryForm({ ...deliveryForm, change_for: e.target.value })}
+                        placeholder="Ex: 50,00"
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none disabled:opacity-60"
+                      />
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-800 space-y-1 text-xs">
+                    <div className="flex justify-between text-slate-400">
+                      <span>Subtotal:</span>
+                      <span>R$ {cart.reduce((sum, item) => sum + item.subtotal, 0).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span className="truncate pr-2">
+                        Taxa ({deliveryForm.mode === 'ENTREGA' ? selectedDeliveryZone?.name || 'Entrega' : 'Retirada'}):
+                      </span>
+                      <span className="font-semibold text-slate-200 shrink-0">
+                        R$ {currentDeliveryFee.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-base font-extrabold text-amber-400 pt-1">
+                      <span>Total:</span>
+                      <span>
+                        R$ {(cart.reduce((sum, item) => sum + item.subtotal, 0) + currentDeliveryFee).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={cart.length === 0 || !store.is_open}
+                    className={`w-full min-h-[48px] py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider transition-all disabled:opacity-50 ${
+                      !store.is_open
+                        ? 'bg-slate-800 text-rose-300 border border-rose-500/30 cursor-not-allowed'
+                        : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 shadow-lg cursor-pointer'
+                    }`}
+                  >
+                    {!store.is_open ? 'Loja Fechada no Momento' : 'Confirmar e Enviar Pedido'}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              (() => {
+                const currentTableNum = formatTableNumber(clientSelectedTable)
+                const allMesaItems = tableOrderItems.filter(
+                  (i) => formatTableNumber(i.table_number) === currentTableNum
+                )
+                const openMesaItems = allMesaItems.filter((i) => !i.paid)
+                const totalMesa = openMesaItems.reduce((sum, i) => sum + i.unit_price * i.qty, 0)
+                const guestClean = (clientGuestName || '').trim().toLowerCase()
+                const myItems = guestClean
+                  ? openMesaItems.filter((i) => (i.guest_name || '').trim().toLowerCase() === guestClean)
+                  : []
+                const myTotal = myItems.reduce((sum, i) => sum + i.unit_price * i.qty, 0)
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-400">Status da Mesa:</span>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          selectedTableObj.status === 'OCUPADA'
+                            ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
+                            : selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO'
+                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse'
+                            : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        }`}
+                      >
+                        {selectedTableObj.status}
+                      </span>
+                    </div>
+
+                    {selectedTableObj.status === 'LIVRE' && (
+                      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+                        <div className="text-xs text-amber-300 font-medium">
+                          Esta mesa está <strong className="text-white">LIVRE</strong>. Solicite a abertura para o garçom liberar seus pedidos.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestOpenTable(clientSelectedTable)}
+                          className="w-full min-h-[44px] py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs uppercase shadow cursor-pointer"
+                        >
+                          Solicitar Abertura da Mesa {currentTableNum}
+                        </button>
+                      </div>
+                    )}
+
+                    {selectedTableObj.status === 'AGUARDANDO_CONFIRMACAO' && (
+                      <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-2.5 animate-pulse">
+                        <Clock className="w-4 h-4 shrink-0 text-amber-400" />
+                        <span>Abertura solicitada! Aguardando o garçom aprovar...</span>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">Seu Nome na Mesa:</label>
+                      <input
+                        type="text"
+                        value={clientGuestName}
+                        onChange={(e) => setClientGuestName(e.target.value)}
+                        placeholder="Ex: João"
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:border-amber-500 outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {allMesaItems.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-slate-500">
+                          Nenhum pedido enviado nesta mesa ainda.
+                        </div>
+                      ) : (
+                        allMesaItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white">
+                                {item.qty}x {item.product_name}
+                              </span>
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-amber-300">
+                                {item.status}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-slate-400">
+                              <span>Por: {item.guest_name}</span>
+                              <span className="font-bold text-slate-200">
+                                R$ {(item.unit_price * item.qty).toFixed(2)}
+                              </span>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-800 space-y-3">
+                      <div className="flex justify-between items-center text-sm font-bold">
+                        <span className="text-slate-300">Total Aberto na Mesa:</span>
+                        <span className="text-amber-400 text-base font-extrabold">
+                          R$ {totalMesa.toFixed(2)}
+                        </span>
+                      </div>
+
+                      {totalMesa > 0 && (
+                        <div className="space-y-2">
+                          {guestClean && myTotal > 0 && myTotal < totalMesa && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMobileBagSheet(false)
+                                setPixModal({
+                                  isOpen: true,
+                                  title: `Pagamento PIX • Mesa ${currentTableNum} (${clientGuestName})`,
+                                  amount: myTotal,
+                                  tableNumber: currentTableNum,
+                                  txid: `MESA${currentTableNum}`,
+                                  isDelivery: false,
+                                  guestName: clientGuestName,
+                                })
+                              }}
+                              className="w-full min-h-[46px] py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs uppercase flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                            >
+                              <QrCode className="w-4 h-4 shrink-0" />
+                              <span>Pagar Minha Parte (R$ {myTotal.toFixed(2)}) via PIX</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMobileBagSheet(false)
+                              setPixModal({
+                                isOpen: true,
+                                title: `Pagamento PIX Total • Mesa ${currentTableNum}`,
+                                amount: totalMesa,
+                                tableNumber: currentTableNum,
+                                txid: `MESA${currentTableNum}`,
+                                isDelivery: false,
+                                guestName: clientGuestName,
+                              })
+                            }}
+                            className="w-full min-h-[46px] py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-extrabold text-xs uppercase flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                          >
+                            <QrCode className="w-4 h-4 shrink-0" />
+                            <span>Pagar Conta Total (R$ {totalMesa.toFixed(2)}) via PIX</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleCallWaiter(currentTableNum, 'Pedir a Conta')
+                              setShowMobileBagSheet(false)
+                            }}
+                            className="w-full min-h-[44px] py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-slate-300 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Bell className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                            <span>Pedir a Conta ao Garçom</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })()
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL 1: ADIÇÃO DE ITEM / PONTO DA CARNE (BOTTOM-SHEET NO CELULAR)    */}
       {/* ===================================================================== */}
       {selectedProductForModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
-            <div className="flex justify-between items-start">
+        <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+            <div className="flex justify-between items-start gap-3">
               <div>
                 <h3 className="text-lg font-bold text-white">{selectedProductForModal.name}</h3>
                 <span className="text-sm font-bold text-amber-400">
@@ -3506,9 +3983,9 @@ export default function App() {
               </div>
               <button
                 onClick={() => setSelectedProductForModal(null)}
-                className="text-slate-500 hover:text-white font-bold"
+                className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -3525,7 +4002,7 @@ export default function App() {
                     <button
                       key={pt}
                       onClick={() => setSelectedMeatPoint(pt)}
-                      className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                      className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
                         selectedMeatPoint === pt
                           ? 'bg-amber-500 text-slate-950 border-amber-500'
                           : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
@@ -3550,18 +4027,18 @@ export default function App() {
             </div>
 
             {/* Quantidade */}
-            <div className="flex items-center justify-between pt-2">
-              <div className="flex items-center gap-3 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
                 <button
                   onClick={() => setOrderQty(Math.max(1, orderQty - 1))}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 text-white font-bold"
+                  className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-base cursor-pointer"
                 >
                   -
                 </button>
-                <span className="text-sm font-bold text-white px-2">{orderQty}</span>
+                <span className="text-sm font-bold text-white px-2.5">{orderQty}</span>
                 <button
                   onClick={() => setOrderQty(orderQty + 1)}
-                  className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 text-white font-bold"
+                  className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-base cursor-pointer"
                 >
                   +
                 </button>
@@ -3573,10 +4050,10 @@ export default function App() {
                   onClick={() =>
                     notify('🔴 A loja está fechada no momento para novos pedidos de delivery!', true)
                   }
-                  className="px-5 py-2.5 rounded-xl bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs uppercase flex items-center gap-1.5 cursor-not-allowed"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 text-rose-300 border border-rose-500/30 font-bold text-xs uppercase flex items-center justify-center gap-1.5 cursor-not-allowed"
                 >
-                  <Lock className="w-4 h-4 text-rose-400" />
-                  Loja Fechada
+                  <Lock className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>Loja Fechada</span>
                 </button>
               ) : clientSubMode === 'mesa' && selectedTableObj.status !== 'OCUPADA' ? (
                 <button
@@ -3588,10 +4065,10 @@ export default function App() {
                       true
                     )
                   }}
-                  className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold text-xs uppercase transition-all flex items-center gap-1.5"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold text-xs uppercase transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <AlertTriangle className="w-4 h-4 text-amber-400" />
-                  Mesa Não Aprovada
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>Mesa Não Aprovada</span>
                 </button>
               ) : (
                 <button
@@ -3610,7 +4087,7 @@ export default function App() {
                       setSelectedProductForModal(null)
                     }
                   }}
-                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs uppercase transition-all cursor-pointer"
                 >
                   Confirmar (R$ {(selectedProductForModal.price * orderQty).toFixed(2)})
                 </button>
@@ -3620,19 +4097,23 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE LOGIN DA EQUIPE */}
+      {/* ===================================================================== */}
+      {/* MODAL DE LOGIN DA EQUIPE (BOTTOM-SHEET NO CELULAR)                    */}
+      {/* ===================================================================== */}
       {showStaffModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-6 space-y-5 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm">
+          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 sm:p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
             <button
               onClick={() => {
                 setShowStaffModal(false)
                 setStaffPinInput('')
                 setStaffPinError('')
               }}
-              className="absolute top-4 right-4 text-slate-400 hover:text-white p-1"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
 
             <div className="text-center space-y-1.5">
@@ -3665,7 +4146,7 @@ export default function App() {
                       setStaffRoleSelect(id)
                       setStaffPinError('')
                     }}
-                    className={`py-2.5 px-2 rounded-xl text-xs font-bold border flex flex-col items-center gap-1.5 transition-all ${
+                    className={`min-h-[54px] py-2.5 px-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       staffRoleSelect === id
                         ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-md'
                         : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
@@ -3719,13 +4200,13 @@ export default function App() {
                     setStaffPinInput('')
                     setStaffPinError('')
                   }}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs"
+                  className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase shadow transition-all active:scale-95 flex items-center justify-center gap-1.5"
+                  className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs uppercase shadow transition-all active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Unlock className="w-3.5 h-3.5 stroke-[2.5]" />
                   Liberar
@@ -3737,17 +4218,19 @@ export default function App() {
       )}
 
       {/* ===================================================================== */}
-      {/* MODAL DE PAGAMENTO PIX REAL (BR CODE BANCO CENTRAL / EMV)             */}
+      {/* MODAL 2: PAGAMENTO PIX REAL (BOTTOM-SHEET NO CELULAR)                 */}
       {/* ===================================================================== */}
       {pixModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl relative">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-md">
+          <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 sm:p-6 space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
             <button
               onClick={() => {
                 setPixModal({ ...pixModal, isOpen: false })
                 setCopiedPix(false)
               }}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -3757,7 +4240,7 @@ export default function App() {
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Pagamento Instantâneo via PIX</span>
               </div>
-              <h3 className="text-lg font-extrabold text-white">
+              <h3 className="text-base sm:text-lg font-extrabold text-white pr-6">
                 {pixModal.title || 'Pagamento via PIX'}
               </h3>
               <p className="text-xs text-slate-400">
@@ -3770,7 +4253,7 @@ export default function App() {
               <div className="text-2xl font-black text-amber-400 tracking-tight">
                 R$ {Number(pixModal.amount || 0).toFixed(2)}
               </div>
-              <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-center gap-2">
+              <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center justify-center gap-1.5">
                 <span>Recebedor: <strong className="text-slate-300">{store.name}</strong></span>
                 <span>&bull;</span>
                 <span>Chave: <strong className="text-slate-300 font-mono">{store.pix_key || '73999999999'}</strong></span>
@@ -3787,12 +4270,12 @@ export default function App() {
               })
 
               return (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   <div className="flex justify-center">
                     <div className="p-3 bg-white rounded-2xl shadow-xl border-4 border-emerald-500/20">
                       <QRCodeSVG
                         value={payload}
-                        size={185}
+                        size={170}
                         level="M"
                         includeMargin={false}
                       />
@@ -3818,7 +4301,7 @@ export default function App() {
                           setTimeout(() => setCopiedPix(false), 3000)
                         }
                       }}
-                      className={`w-full py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${
+                      className={`w-full min-h-[46px] py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${
                         copiedPix
                           ? 'bg-emerald-500 text-slate-950'
                           : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
@@ -3855,9 +4338,9 @@ export default function App() {
                       setPixModal({ ...pixModal, isOpen: false })
                       setCopiedPix(false)
                     }}
-                    className="w-full py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    className="w-full min-h-[46px] py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
                   >
-                    <CheckCircle className="w-4 h-4 text-emerald-400" />
+                    <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span>Já fiz o Pix (Avisar Caixa / Garçom)</span>
                   </button>
                 </div>
@@ -3867,8 +4350,248 @@ export default function App() {
         </div>
       )}
 
-      {/* FOOTER */}
-      <footer className="border-t border-slate-800/80 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      {/* ===================================================================== */}
+      {/* MODAL 3: FECHAMENTO DE MESA (BOTTOM-SHEET NO CELULAR)                 */}
+      {/* ===================================================================== */}
+      {closeTableModal.isOpen &&
+        (() => {
+          const tableNumClean = formatTableNumber(closeTableModal.tableNumber)
+          const tableItems = tableOrderItems.filter(
+            (i) => formatTableNumber(i.table_number) === tableNumClean && !i.paid
+          )
+          const totalBill = tableItems.reduce((acc, curr) => acc + curr.unit_price * curr.qty, 0)
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-sm">
+              <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+                <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                      <DollarSign className="w-5 h-5 text-emerald-400" />
+                      <span>Fechamento &bull; Mesa {tableNumClean}</span>
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Confira os itens consumidos antes de encerrar e liberar a mesa
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCloseTableModal({ ...closeTableModal, isOpen: false })}
+                    className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                  {tableItems.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-slate-500">
+                      Nenhum item pendente nesta mesa.
+                    </div>
+                  ) : (
+                    tableItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-semibold text-white">
+                            {item.qty}x {item.product_name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">Cliente: {item.guest_name}</div>
+                        </div>
+                        <span className="font-bold text-slate-200 shrink-0">
+                          R$ {(item.unit_price * item.qty).toFixed(2)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-slate-300 block">
+                    Forma de Recebimento no Caixa:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {['PIX', 'CARTÃO', 'DINHEIRO'].map((method) => (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setCloseTableModal({ ...closeTableModal, paymentMethod: method })}
+                        className={`min-h-[44px] py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                          closeTableModal.paymentMethod === method
+                            ? 'bg-amber-500 text-slate-950 border-amber-500'
+                            : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        {method}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-400">Total a Receber:</span>
+                  <span className="text-2xl font-black text-amber-400">
+                    R$ {totalBill.toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCloseTableModal({ ...closeTableModal, isOpen: false })
+                      setPixModal({
+                        isOpen: true,
+                        title: `Cobrança PIX • Mesa ${tableNumClean}`,
+                        amount: totalBill,
+                        tableNumber: tableNumClean,
+                        txid: `MESA${tableNumClean}`,
+                        isDelivery: false,
+                        guestName: '',
+                      })
+                    }}
+                    className="w-full min-h-[44px] py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Exibir QR Code PIX para o Cliente</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleCloseTableBill(tableNumClean)
+                      setCloseTableModal({ ...closeTableModal, isOpen: false })
+                    }}
+                    className="w-full min-h-[48px] py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer"
+                  >
+                    <CheckCircle className="w-4 h-4 stroke-[2.5]" />
+                    <span>Confirmar Recebimento &amp; Liberar Mesa</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        })()}
+
+      {/* ===================================================================== */}
+      {/* MODAL 4: WHATSAPP MOTOQUEIRO (BOTTOM-SHEET NO CELULAR)                */}
+      {/* ===================================================================== */}
+      {motoboyModal.isOpen &&
+        motoboyModal.delivery &&
+        (() => {
+          const del = motoboyModal.delivery
+          const effectivePhoneInput =
+            motoboyModal.phoneOverride !== null
+              ? motoboyModal.phoneOverride
+              : store.motoboy_whatsapp || ''
+          const formattedTarget = formatWhatsAppPhoneBr(effectivePhoneInput)
+          const slipText = buildMotoboySlipText(del, store)
+          const waUrl = buildMotoboyWhatsAppUrl(del, store, effectivePhoneInput)
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/85 backdrop-blur-sm">
+              <div className="bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+                <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                      <Bike className="w-5 h-5 text-emerald-400" />
+                      <span>Despacho WhatsApp Motoqueiro</span>
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Envie a ficha pronta direto para o WhatsApp do entregador
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMotoboyModal({ isOpen: false, delivery: null, phoneOverride: null })
+                    }
+                    className="w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                    <span>WhatsApp do Motoqueiro:</span>
+                    {formattedTarget && (
+                      <span className="text-[11px] font-mono text-emerald-400">
+                        wa.me/{formattedTarget}
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    type="text"
+                    value={effectivePhoneInput}
+                    onChange={(e) =>
+                      setMotoboyModal({ ...motoboyModal, phoneOverride: e.target.value })
+                    }
+                    placeholder="Ex: (73) 99988-7766 (ou deixe vazio p/ escolher contato)"
+                    className="w-full min-h-[44px] bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white font-mono outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-300">Prévia da Ficha de Entrega:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                          navigator.clipboard.writeText(slipText)
+                          notify('📋 Ficha de entrega copiada!')
+                        }
+                      }}
+                      className="text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar Ficha</span>
+                    </button>
+                  </div>
+                  <pre className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300 whitespace-pre-wrap font-sans leading-relaxed max-h-48 overflow-y-auto">
+                    {slipText}
+                  </pre>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      if (del.status === 'EM_PREPARO') {
+                        handleUpdateDeliveryStatus(del.id, 'SAIU_ENTREGA')
+                      }
+                      setMotoboyModal({ isOpen: false, delivery: null, phoneOverride: null })
+                    }}
+                    className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg transition-all"
+                  >
+                    <MessageCircle className="w-4 h-4 stroke-[2.5]" />
+                    <span>
+                      {formattedTarget
+                        ? 'Abrir Conversa do Motoqueiro no Zap'
+                        : 'Escolher Motoqueiro no WhatsApp'}
+                    </span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          )
+        })()}
+
+      {/* FOOTER (Com margem inferior extra no celular do cliente por causa da barra fixa) */}
+      <footer
+        className={`border-t border-slate-800/80 px-4 sm:px-6 pt-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 ${
+          effectiveView === 'cliente' ? 'pb-24 lg:pb-4' : 'pb-4'
+        }`}
+      >
         <div>
           {store.name} &bull; Cardápio Digital &bull; Sincronização Realtime
         </div>
@@ -3883,8 +4606,8 @@ export default function App() {
                   {staffSession.role === 'CAIXA'
                     ? 'Caixa / Gerente'
                     : staffSession.role === 'COZINHA'
-                    ? 'Cozinha KDS'
-                    : 'Garçom'}
+                      ? 'Cozinha KDS'
+                      : 'Garçom'}
                 </strong>
               </span>
               <button
